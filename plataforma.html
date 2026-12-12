@@ -444,6 +444,7 @@ th .si{opacity:.45;font-size:10px}
         <option value="">Todos os estados</option>
       </select>
       <button class="btn ghost mini" onclick="carregarPedidos()" title="Reler a pipeline">↻ Actualizar</button>
+      <button class="btn ghost mini" onclick="fuAbrir()" title="Quadro de follow-ups (pipeline e histórico)">📅 Follow-ups <span id="fuBadgePip" class="fu-badge" style="display:none">0</span></button>
       <button class="btn ghost mini" onclick="abrirZonas()" title="Que localidades são dentro / alargada / fora de zona — usado pela triagem automática">📍 Zonas</button>
       <span id="pipTriagem" style="font-size:11.5px;color:var(--cinza)"></span>
       <span id="pipSessao" style="margin-left:auto;font-size:12px;color:var(--cinza)"></span>
@@ -721,6 +722,16 @@ th .si{opacity:.45;font-size:10px}
   </div>
 </div>
 
+<div id="pnOverlay" class="am-overlay">
+  <div class="am-caixa" style="max-width:660px">
+    <div class="am-cab" style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+      <b id="pnTitulo">📝 Notas e follow-ups</b>
+      <button class="btn ghost mini" onclick="pnFechar()">✕ Fechar</button>
+    </div>
+    <div class="am-corpo" id="pnCorpo"></div>
+  </div>
+</div>
+
 <div id="fuOverlay" class="am-overlay">
   <div class="am-caixa" style="max-width:680px">
     <div class="am-cab" style="display:flex;justify-content:space-between;align-items:center">
@@ -952,7 +963,7 @@ const FN_EMAIL = NOVO.url + '/functions/v1/email-pedido';
 const FN_SPFICH = NOVO.url + '/functions/v1/sp-ficheiros';
 const FN_LEMBNOTIF = NOVO.url + '/functions/v1/lembretes-notificar';
 const FN_TRIAGEM = NOVO.url + '/functions/v1/triagem-emails';
-const BUILD = '2026-11-17a'; // ← actualizar em CADA publicação (data + letra)
+const BUILD = '2026-12-11a'; // ← actualizar em CADA publicação (data + letra)
 
 // Marca a bandeira/categoria do email no Outlook conforme o estado do pedido, via edge function
 // (credenciais de aplicação — não precisa de login MS). Fire-and-forget: nunca bloqueia nem
@@ -1290,12 +1301,13 @@ $('resultadosPrecos').addEventListener('click', e => {
    ============================================================ */
 async function carregarPedidos(){
   try {
-    pedidos = await db(PIPELINE, 'pedidos?select=id,ano,pedido,tipo,remetente,email,data,localizacao,estado,resp,codigo,sharepoint_url,associado_a,origem_email_id,zona,zona_motivo,no_historico&order=data.desc.nullslast') || [];
+    pedidos = await db(PIPELINE, 'pedidos?select=id,ano,pedido,tipo,remetente,email,data,localizacao,estado,resp,codigo,sharepoint_url,associado_a,origem_email_id,zona,zona_motivo,no_historico,notas_hist,lembretes&order=data.desc.nullslast') || [];
     pipEstados = [...new Set(pedidos.map(p => p.estado).filter(Boolean))].sort();
     if (!pipEstados.includes('No SharePoint')) pipEstados.push('No SharePoint');
     pipResps = [...new Set(pedidos.map(p => (p.resp || '').trim()).filter(Boolean))].sort();
     $('pipEstado').innerHTML = '<option value="">Todos os estados</option>' + pipEstados.filter(e => e !== 'Fora de Zona' && e !== 'Para rever').map(e => '<option>' + esc(e) + '</option>').join('');
     renderPipeline();
+    fuAtualizarBadge();
     estadoTriagem();
     atualizarBadgeNovos();
     talvezAbrirNovos();         // Fase 1: pop-up de novos pedidos por confirmar (auto, 1x por carregamento)
@@ -2527,6 +2539,7 @@ function renderPipeline(){
     if (!q) return true;
     const assoc = assocPor[String(p.id)] || [];
     return norm([p.pedido, p.remetente, p.localizacao, codigoDaPasta(p.sharepoint_url), p.tipo]
+      .concat((p.notas_hist || []).map(n => n.texto), (p.lembretes || []).map(l => l.texto))
       .concat(assoc.map(a => [a.pedido, a.remetente, a.localizacao].join(' '))).join(' ')).includes(q);
   });
   // limpar da seleção os pedidos que já não estão na lista visível
@@ -2537,7 +2550,7 @@ function renderPipeline(){
     '<td style="text-align:center"><input type="checkbox" class="pip-sel" data-id="' + esc(String(p.id)) + '" onclick="pipToggleSel(\'' + esc(String(p.id)).replace(/'/g, "\\'") + '\', this.checked)"' + (pipSel.has(String(p.id)) ? ' checked' : '') + '></td>' +
     '<td>' + fmtData(p.data) + '</td>' +
     '<td>' + esc(codigoDaPasta(p.sharepoint_url) || p.no_historico || '—') + '</td>' +
-    '<td>' + esc(p.pedido || '—') +
+    '<td>' + esc(p.pedido || '—') + chipNotasPedido(p) +
       ((pipAssocPor[String(p.id)] || []).length
         ? ' <a href="#" class="chip roxo" onclick="verAssociados(\'' + esc(String(p.id)).replace(/'/g, "\\'") + '\'); return false" title="' + (pipAssocPor[String(p.id)] || []).length + ' email(s) associado(s) a esta obra — clica para ver" style="text-decoration:none">🔗' + (pipAssocPor[String(p.id)] || []).length + '</a>'
         : '')
@@ -2559,6 +2572,7 @@ function renderPipeline(){
           '<a href="#" onclick="ligarPastaPedido(\'' + esc(String(p.id)).replace(/'/g, "\\'") + '\'); return false" title="Ligar a uma pasta que JÁ existe no SharePoint" style="text-decoration:none">📎</a> ') +
       '<a href="#" onclick="emailPedido(\'' + esc(String(p.id)).replace(/'/g, "\\'") + '\', window.open(\'\',\'_blank\')); return false" title="Abrir o email original no Outlook" style="text-decoration:none">✉️</a>' +
       (p.sharepoint_url ? ' <a href="#" onclick="arquivarEmail(\'' + esc(String(p.id)).replace(/'/g, "\\'") + '\'); return false" title="Arquivar o email e anexos na pasta" style="text-decoration:none">📥</a>' : '') +
+      ' <a href="#" onclick="pnAbrir(\'' + esc(String(p.id)).replace(/'/g, "\\'") + '\'); return false" title="Notas e follow-ups deste pedido" style="text-decoration:none">📝</a>' +
       ' <a href="#" onclick="associarPedido(\'' + esc(String(p.id)).replace(/'/g, "\\'") + '\'); return false" title="Associar a um pedido já existente (email duplicado da mesma obra)" style="text-decoration:none">🔗</a>' +
       (p.no_historico
         ? ' <a href="#" onclick="histPipeline(\'' + esc(String(p.id)).replace(/'/g, "\\'") + '\', false); return false" title="Repor na pipeline" style="text-decoration:none">↩</a>'
@@ -4142,7 +4156,7 @@ async function spLogin(){
     if (txt.includes('user_cancelled') || txt.includes('user_cancelled')) return;
     let ajuda = txt;
     if (/popup_window_error|empty_window_error/i.test(txt)) {
-      ajuda = 'O browser bloqueou a janela de login.\n\nPermite popups para patr0cini.github.io (Safari: Definições → Websites → Janelas pop-up · Chrome: ícone à direita na barra de endereço) e tenta de novo.';
+      ajuda = 'O browser bloqueou a janela de login.\n\nPermite popups para orcamentos.wegarden.pt (Safari: Definições → Websites → Janelas pop-up · Chrome: ícone à direita na barra de endereço) e tenta de novo.';
     } else if (/redirect_uri|reply.*url|AADSTS50011/i.test(txt)) {
       ajuda = 'O endereço desta página ainda não está autorizado no registo Azure.\n\nNo portal.azure.com → App registrations → (a app) → Authentication → adiciona uma plataforma «Single-page application» com o URI:\n' + window.location.origin + window.location.pathname;
     } else if (/consent|AADSTS65001|admin/i.test(txt)) {
@@ -6162,6 +6176,128 @@ async function histCriarNovo2026(novo){
 }
 
 /* ============================================================
+   Notas e follow-ups dos pedidos da PIPELINE (pedidos.notas_hist / pedidos.lembretes),
+   com o mesmo formato do Histórico. A coluna pedidos.notas é da triagem — não se toca.
+   ============================================================ */
+let pnId = null;
+function pnCodigo(p){ return codigoDaPasta(p.sharepoint_url) || p.no_historico || String(p.id); }
+function pnAchar(id){ return pedidos.find(x => String(x.id) === String(id)) || null; }
+
+function chipNotasPedido(p){
+  const notas = Array.isArray(p.notas_hist) ? p.notas_hist : [];
+  const abertos = (Array.isArray(p.lembretes) ? p.lembretes : []).filter(l => l && !l.done)
+    .sort((a, b) => String(a.data).localeCompare(String(b.data)));
+  const abrir = 'href="#" onclick="pnAbrir(\'' + esc(String(p.id)).replace(/'/g, "\\'") + '\'); return false" style="text-decoration:none"';
+  let h = '';
+  if (notas.length) {
+    const u = notas[notas.length - 1];
+    h += ' <a ' + abrir + ' class="chip cinza" title="' + esc(u.texto || '') + '">📝 ' + notas.length + '</a>';
+  }
+  if (abertos.length) {
+    const l = abertos[0], hoje = new Date().toISOString().slice(0,10);
+    h += ' <a ' + abrir + ' class="chip ' + (l.data < hoje ? 'roxo' : 'verde') + '" title="' + esc((l.texto || '') + (l.resp ? ' · ' + l.resp : '')) + '">' + (l.data < hoje ? '⚠ ' : '⏰ ') + fmtData(l.data) + '</a>';
+  }
+  return h;
+}
+
+/* relê o pedido antes de acrescentar, para não apagar o que outra pessoa gravou entretanto */
+async function pnLer(id){
+  const r = await db(PIPELINE, 'pedidos?id=eq.' + encodeURIComponent(id) + '&select=notas_hist,lembretes');
+  const row = (r || [])[0]; if (!row) throw new Error('o pedido já não existe');
+  return { notas_hist: Array.isArray(row.notas_hist) ? row.notas_hist : [], lembretes: Array.isArray(row.lembretes) ? row.lembretes : [] };
+}
+async function pnGravar(id, corpo){
+  await db(PIPELINE, 'pedidos?id=eq.' + encodeURIComponent(id), { method:'PATCH', headers:{ 'Prefer':'return=minimal' }, body: JSON.stringify(corpo) });
+  const p = pnAchar(id); if (p) Object.assign(p, corpo);
+}
+
+async function pnAbrir(id){
+  const p = pnAchar(id); if (!p) return;
+  pnId = id;
+  try { Object.assign(p, await pnLer(id)); } catch (e) { toast('Não consegui ler as notas: ' + e.message, 'erro'); return; }
+  $('pnTitulo').textContent = '📝 ' + (p.pedido || pnCodigo(p));
+  pnRender();
+  $('pnOverlay').classList.add('aberto');
+}
+function pnFechar(){ $('pnOverlay').classList.remove('aberto'); pnId = null; }
+
+function pnRender(){
+  const p = pnAchar(pnId); if (!p) return;
+  const hoje = new Date().toISOString().slice(0,10);
+  const lembs = (p.lembretes || []).map((l, i) => [l, i]).sort((a, b) => (a[0].done - b[0].done) || String(a[0].data).localeCompare(String(b[0].data)));
+  const notas = (p.notas_hist || []).map((n, i) => [n, i]).reverse();
+  $('pnCorpo').innerHTML =
+    '<div class="am-sec">⏰ Follow-ups (' + lembs.length + ')</div>' +
+    (lembs.length ? lembs.map(([l, i]) =>
+      '<div class="fu-item ' + (l.done ? 'feito' : (l.data < hoje ? 'atraso' : (l.data === hoje ? 'hoje' : ''))) + '"><div class="fu-cabecalho">' +
+        '<div class="fu-conteudo"><div class="fu-data">' + fmtData(l.data) + '</div><div class="fu-texto">' + esc(l.texto || '') +
+          (l.resp ? ' <span class="resp-pill">' + esc(l.resp) + '</span>' : '') + '</div>' +
+          (Array.isArray(l.notas) ? l.notas : []).map(n => '<div class="fu-obra">↳ ' + esc(n.texto || '') + '</div>').join('') +
+        '</div><div class="fu-btns">' +
+          '<button class="btn-ico" onclick="pnToggle(' + i + ')" title="' + (l.done ? 'Reabrir' : 'Marcar como concluído') + '">' + (l.done ? '↩' : '✓') + '</button>' +
+          '<button class="btn-ico" onclick="pnApagar(\'lembretes\',' + i + ')" title="Eliminar">✕</button>' +
+        '</div></div></div>').join('') : '<div class="fu-vazio">Nenhum.</div>') +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 16px">' +
+      '<input id="pnFuTexto" style="flex:1;min-width:220px" placeholder="Novo follow-up, ex.: Ligar para marcar visita">' +
+      '<input id="pnFuData" type="date" style="width:150px" title="Quando fazer">' +
+      '<select id="pnFuResp" style="width:170px" title="Quem faz — recebe email">' + opcoesEquipa('') + '</select>' +
+      '<button class="btn mini primario" onclick="pnNovoFollowup()">+ Follow-up</button>' +
+    '</div>' +
+    '<div class="am-sec">📝 Notas (' + notas.length + ')</div>' +
+    (notas.length ? '<ul class="fu-ed-notas">' + notas.map(([n, i]) =>
+      '<li><span class="fu-ed-nota-data">' + esc(fmtDataHora(n.at)) + (n.autor ? ' · ' + esc(n.autor) : '') + '</span><span>' + esc(n.texto || '') + '</span>' +
+      '<button class="fu-ed-nota-x" onclick="pnApagar(\'notas_hist\',' + i + ')" title="Remover nota">✕</button></li>').join('') + '</ul>'
+      : '<div class="fu-vazio">Nenhuma.</div>') +
+    '<div class="fu-ed-add">' +
+      '<input id="pnNota" placeholder="Escrever uma nota (ex.: falei com o cliente…)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();pnNovaNota()}">' +
+      '<button class="btn mini" onclick="pnNovaNota()">+ Nota</button>' +
+    '</div>';
+}
+
+/* aplica uma alteração sobre os dados mais recentes, grava e redesenha */
+let pnOcupado = false;
+async function pnAlterar(mutador){
+  const id = pnId; if (id == null || pnOcupado) return false;
+  pnOcupado = true;
+  try {
+    const corpo = mutador(await pnLer(id));
+    if (!corpo) return false;
+    await pnGravar(id, corpo);
+    if (pnId === id) pnRender();
+    renderPipeline();
+    fuAtualizarBadge();
+    return true;
+  } catch (e) { toast('Erro ao gravar: ' + e.message, 'erro'); return false; }
+  finally { pnOcupado = false; }
+}
+async function pnNovaNota(){
+  const texto = $('pnNota').value.trim(); if (!texto) return;
+  const autor = (spConta && (spConta.name || spConta.username)) || '';
+  if (await pnAlterar(d => ({ notas_hist: d.notas_hist.concat([{ at: new Date().toISOString(), texto, autor }]) }))) toast('✓ Nota guardada');
+}
+async function pnNovoFollowup(){
+  const texto = $('pnFuTexto').value.trim(), data = $('pnFuData').value, resp = $('pnFuResp').value;
+  if (!texto || !data) { toast('O follow-up precisa de texto e data', 'erro'); return; }
+  const p = pnAchar(pnId); if (!p) return;
+  const pessoa = resp ? equipaDe(resp) : null;
+  const codigo = pnCodigo(p), obra = p.pedido || '';
+  const lemb = { data, texto, done: false, resp: resp || '', resp_email: pessoa ? (pessoa.email || '') : '' };
+  if (!await pnAlterar(d => ({ lembretes: d.lembretes.concat([lemb]).sort((a, b) => String(a.data).localeCompare(String(b.data))) }))) return;
+  if (!resp) { toast('✓ Follow-up agendado'); return; }
+  const ok = await notificarLembrete(resp, lemb, codigo, obra);
+  toast(ok ? '✓ Follow-up agendado — ' + resp + ' foi notificado por email'
+    : '✓ Follow-up agendado' + (pessoa && !pessoa.email ? ' (' + resp + ' não tem email na equipa)' : ' — não consegui enviar o email'), ok ? undefined : 'erro');
+}
+async function pnToggle(i){
+  await pnAlterar(d => d.lembretes[i] ? { lembretes: d.lembretes.map((l, k) => k === i ? { ...l, done: !l.done } : l) } : null);
+}
+async function pnApagar(campo, i){
+  const p = pnAchar(pnId); const item = p && p[campo] && p[campo][i]; if (!item) return;
+  if (!confirm((campo === 'lembretes' ? 'Eliminar este follow-up?' : 'Eliminar esta nota?') + '\n«' + (item.texto || '') + '»')) return;
+  await pnAlterar(d => d[campo][i] ? { [campo]: d[campo].filter((_, k) => k !== i) } : null);
+}
+
+/* ============================================================
    Quadro de follow-ups (lembretes agendados de todas as fontes)
    ============================================================ */
 let fuLista = [];
@@ -6251,16 +6387,22 @@ function fuItens(){
     notas: Array.isArray(l.notas) ? l.notas : [], resp: l.resp || '',
     codigo:h.codigo, obra:h.obra
   })));
+  pedidos.forEach(p => (Array.isArray(p.lembretes) ? p.lembretes : []).forEach((l, li) => out.push({
+    fonte:'Pipeline', chave:p.id, li, data:String(l.data || ''), texto:l.texto || '', done:!!l.done,
+    notas: Array.isArray(l.notas) ? l.notas : [], resp: l.resp || '',
+    codigo:pnCodigo(p), obra:p.pedido || ''
+  })));
   return out;
 }
 
 function fuAtualizarBadge(){
   const hoje = new Date().toISOString().slice(0,10);
   const n = fuItens().filter(x => !x.done && x.data && x.data <= hoje).length; // inclui os de hoje
-  const b = $('fuBadge');
-  if (!b) return;
-  b.textContent = n;
-  b.style.display = n ? 'inline-flex' : 'none';
+  ['fuBadge', 'fuBadgePip'].forEach(id => {
+    const b = $(id); if (!b) return;
+    b.textContent = n;
+    b.style.display = n ? 'inline-flex' : 'none';
+  });
 }
 
 function fuAbrir(){
@@ -6343,7 +6485,10 @@ function fuRender(){
 }
 
 async function fuGravarLembretes(x, lembs){
-  if (x.fonte === 'Plataforma') {
+  if (x.fonte === 'Pipeline') {
+    await pnGravar(x.chave, { lembretes: lembs });
+    renderPipeline();
+  } else if (x.fonte === 'Plataforma') {
     const o = orcamentos.find(z => z.id === x.chave);
     await db(NOVO, 'orcamentos_v2?id=eq.' + encodeURIComponent(x.chave), { method:'PATCH', headers:{ 'Prefer':'return=minimal' }, body: JSON.stringify({ lembretes: lembs, atualizado_em: new Date().toISOString() }) });
     if (o) o.lembretes = lembs;
@@ -6355,6 +6500,10 @@ async function fuGravarLembretes(x, lembs){
 }
 
 function fuLembretesDe(x){
+  if (x.fonte === 'Pipeline') {
+    const p = pedidos.find(z => String(z.id) === String(x.chave));
+    return Array.isArray(p?.lembretes) ? p.lembretes.slice() : [];
+  }
   if (x.fonte === 'Plataforma') {
     const o = orcamentos.find(z => z.id === x.chave);
     return Array.isArray(o?.lembretes) ? o.lembretes.slice() : [];
@@ -6385,7 +6534,7 @@ async function fuAplicar(i, mutador, manterAberto){
     const lembs = fuLembretesDe(x);
     if (!lembs[x.li]) return;
     lembs[x.li] = mutador({ ...lembs[x.li] });
-    if (x.fonte !== 'Plataforma') toast('A gravar em ' + x.fonte + '…');
+    if (x.fonte !== 'Plataforma' && x.fonte !== 'Pipeline') toast('A gravar em ' + x.fonte + '…');
     await fuGravarLembretes(x, lembs);
     if (manterAberto !== true) fuExpandido = null;
     fuRender();
@@ -6450,7 +6599,7 @@ async function fuToggle(i){
     const lembs = fuLembretesDe(x);
     if (!lembs[x.li]) return;
     lembs[x.li] = { ...lembs[x.li], done: !lembs[x.li].done };
-    if (x.fonte !== 'Plataforma') toast('A gravar em ' + x.fonte + '…');
+    if (x.fonte !== 'Plataforma' && x.fonte !== 'Pipeline') toast('A gravar em ' + x.fonte + '…');
     await fuGravarLembretes(x, lembs);
     fuRender();
     renderHistorico();
@@ -6464,7 +6613,7 @@ async function fuEliminar(i){
     const lembs = fuLembretesDe(x);
     lembs.splice(x.li, 1);
     fuExpandido = null;
-    if (x.fonte !== 'Plataforma') toast('A gravar em ' + x.fonte + '…');
+    if (x.fonte !== 'Plataforma' && x.fonte !== 'Pipeline') toast('A gravar em ' + x.fonte + '…');
     await fuGravarLembretes(x, lembs);
     fuRender();
     renderHistorico();
