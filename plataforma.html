@@ -336,6 +336,12 @@ footer{
 .np-cod{font-size:13px;color:#2f6b2a}
 .np-ref{font-size:11px;color:var(--cinza)}
 .np-cab{font-size:12px;color:#3a6b34;background:#eef5ea;border:1px solid #d6e6cf;border-radius:8px;padding:8px 10px;margin-bottom:10px;line-height:1.4}
+.vo-tab{width:100%;border-collapse:collapse;font-size:13px}
+.vo-tab th{position:sticky;top:-16px;background:#fff;text-align:left;font-size:11px;color:var(--cinza);padding:8px;border-bottom:1px solid #ddd}
+.vo-tab td{padding:6px 8px;border-bottom:1px solid #f0eee8;vertical-align:top;white-space:pre-line}
+.vo-tab .n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.vo-tab tr.capitulo td{background:#F1EFE8;font-weight:700}.vo-tab tr.subcapitulo td{background:#FAF9F5;font-weight:600}
+.vo-tot{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--cinza);margin-bottom:10px}.vo-tot b{color:#222;font-size:16px}
 .xls-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
 .xls-wrap{overflow:auto;max-height:62vh;border:1px solid #e4e4e4;border-radius:8px}
 .xls-tab{border-collapse:collapse;font-size:12px;white-space:nowrap}
@@ -737,6 +743,17 @@ th .si{opacity:.45;font-size:10px}
   </div>
 </div>
 
+<div id="verOverlay" class="am-overlay" role="dialog" aria-modal="true" aria-labelledby="verTitulo" onclick="if(event.target===this)verOrcFechar()">
+  <div class="am-caixa" style="max-width:1080px">
+    <div class="am-cab" style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+      <b id="verTitulo">Orçamento</b>
+      <button class="btn ghost mini" id="verBtnFechar" onclick="verOrcFechar()">✕ Fechar</button>
+    </div>
+    <div class="am-corpo" id="verCorpo"></div>
+    <div class="am-acoes" id="verAcoes"></div>
+  </div>
+</div>
+
 <div id="envioOverlay" class="am-overlay">
   <div class="am-caixa" style="max-width:720px">
     <div class="am-cab" style="display:flex;justify-content:space-between;align-items:center">
@@ -990,7 +1007,7 @@ const FN_EMAIL = NOVO.url + '/functions/v1/email-pedido';
 const FN_SPFICH = NOVO.url + '/functions/v1/sp-ficheiros';
 const FN_LEMBNOTIF = NOVO.url + '/functions/v1/lembretes-notificar';
 const FN_TRIAGEM = NOVO.url + '/functions/v1/triagem-emails';
-const BUILD = '2026-12-22e'; // ← actualizar em CADA publicação (data + letra)
+const BUILD = '2026-12-22f'; // ← actualizar em CADA publicação (data + letra)
 
 // Marca a bandeira/categoria do email no Outlook conforme o estado do pedido, via edge function
 // (credenciais de aplicação — não precisa de login MS). Fire-and-forget: nunca bloqueia nem
@@ -1685,7 +1702,7 @@ function xlsRender(){
   html += '<div class="xls-wrap"><table class="xls-tab"><tbody>';
   for (let i = 0; i < nR; i++) {
     html += '<tr>';
-    for (let c = 0; c < nC; c++) { const v = rows[i][c]; html += '<td>' + esc(v === undefined || v === null ? '' : String(v)) + '</td>'; }
+    for (let c = 0; c < nC; c++) { let v = rows[i][c]; if (typeof v === 'number') v = Math.round(v * 1e4) / 1e4; html += '<td>' + esc(v === undefined || v === null ? '' : String(v)) + '</td>'; }
     html += '</tr>';
   }
   html += '</tbody></table></div>';
@@ -6054,6 +6071,9 @@ function renderHistorico(){
     const iconePasta = urlPasta
       ? ' <a href="' + esc(urlPasta) + '" target="_blank" rel="noopener" title="Abrir pasta no SharePoint" onclick="event.stopPropagation()" style="text-decoration:none">📁</a>'
       : '';
+    const iconeVer = (!window.CONSULTOR && ((!it.antigo && !it.soSharePoint) || pastaDoHist(it)))
+      ? ' <a href="#" onclick="event.stopPropagation(); verOrcHist(' + idx + '); return false" title="Ver o orçamento aqui, sem sair do histórico" aria-label="Ver orçamento ' + esc(it.codigo) + '" style="text-decoration:none">👁️</a>'
+      : '';
     const iconeExcel = urlPasta
       ? ' <a href="#" onclick="event.stopPropagation(); abrirExcelHist(' + idx + '); return false" title="Abrir o Excel do orçamento (o mais recente da pasta)" style="text-decoration:none">📊</a>'
       : '';
@@ -6070,7 +6090,7 @@ function renderHistorico(){
       ? ' <a href="#" onclick="event.stopPropagation(); toggleGI(\'' + chArg + '\'); return false" title="' + (giTem(chGI) ? 'Remover das Obras de Grande Interesse' : 'Adicionar às Obras de Grande Interesse') + '" style="text-decoration:none">' + (giTem(chGI) ? '⭐' : '☆') + '</a>'
       : '';
     return '<tr class="clicavel-linha" onclick="abrirHistEdit(' + idx + ')" title="Clica para ver e editar">' +
-      '<td><b>' + esc(it.codigo) + '</b>' + iconePasta + iconeExcel + iconeEnviar + iconeGI + '</td>' +
+      '<td><b>' + esc(it.codigo) + '</b>' + iconeVer + iconePasta + iconeExcel + iconeEnviar + iconeGI + '</td>' +
       '<td onclick="event.stopPropagation()" onmousedown="event.stopPropagation()" onpointerdown="event.stopPropagation()">' + selProgressoHist(idx, it) + '</td>' +
       '<td title="' + esc(it.obra) + '">' + esc(it.obra.length > 48 ? it.obra.slice(0,47) + '…' : (it.obra || '—')) + '</td>' +
       '<td class="num">' + fmtEur(it.total) + '</td>' +
@@ -6157,6 +6177,91 @@ function kpiFiltroAno(a){
 /* Abre diretamente o Excel do orçamento que está dentro da pasta da obra.
    A edge function encontra o mais recente (subpasta Orçamentos → raiz) —
    não precisa de sessão Microsoft. Popup aberto já para não ser bloqueado. */
+/* 👁️ Ver o orçamento sem sair do histórico — só leitura, nunca grava.
+   Com linhas na plataforma mostra-as; sem linhas mostra o Excel mais recente da pasta. */
+function pastaDoHist(it){
+  if (it.drive && it.item) return { drive: it.drive, item: it.item };
+  const cod = String(it.codigo || '').match(/ocWG\d{2}_\d{3}(\.\d+)?/);
+  if (!cod) return null;
+  const nomeCom = c => pastasSharePoint.find(p => { const n = String(p.nome || ''); return n.startsWith(c) && !/^[.\d]/.test(n.slice(c.length)); });
+  return nomeCom(cod[0]) || (cod[1] ? null : pastasSharePoint.find(p => p.codigo === cod[0])) || null;
+}
+let verPedido = 0, verFoco = null;
+function verOrcFechar(){ verPedido++; $('verOverlay').classList.remove('aberto'); if (verFoco && verFoco.isConnected) verFoco.focus(); verFoco = null; }
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if ($('xlsxOverlay').classList.contains('aberto')) xlsFechar();
+  else if ($('verOverlay').classList.contains('aberto')) verOrcFechar();
+});
+async function verOrcHist(idx){
+  const it = histLista[idx]; if (!it) return;
+  const vez = ++verPedido;
+  verFoco = document.activeElement;
+  $('verTitulo').textContent = '👁️ ' + it.codigo + (it.obra ? ' — ' + it.obra : '');
+  $('verCorpo').innerHTML = '<div class="vazio" role="status">A abrir o orçamento…</div>';
+  $('verAcoes').innerHTML = '';
+  $('verOverlay').classList.add('aberto');
+  $('verBtnFechar').focus();
+  try {
+    const ls = (it.antigo || it.soSharePoint) ? [] : (await db(NOVO, 'orcamentos_v2_linhas?orcamento_id=eq.' + encodeURIComponent(it.codigo) + '&select=tipo,capitulo,descricao,unidade,quantidade,preco_unitario&order=ordem.asc') || []);
+    if (vez !== verPedido) return;
+    if (ls.length) { verOrcLinhas(it, ls); return; }
+    $('verCorpo').innerHTML = '<div class="vazio" role="status">Este orçamento não tem linhas na plataforma — a abrir o Excel da pasta…</div>';
+    const x = await verOrcExcel(it);
+    if (vez !== verPedido) return;
+    verOrcFechar();
+    XLSPREV = { wb: x.wb, buf: x.buf, nome: x.nome, sheetNames: x.wb.SheetNames, idx: 0 };
+    $('xlsTitulo').textContent = '👁️ ' + it.codigo + ' · ' + x.nome + (x.total > 1 ? '  (o mais recente de ' + x.total + ')' : '');
+    xlsRender();
+    $('xlsxOverlay').classList.add('aberto');
+  } catch (e) {
+    if (vez !== verPedido) return;
+    $('verCorpo').innerHTML = '<div class="vazio" role="alert">Não consegui mostrar este orçamento: ' + esc(e.message) + '</div>';
+  }
+}
+function verOrcLinhas(it, ls){
+  const val = l => (Number(l.quantidade) || 0) * (Number(l.preco_unitario) || 0);
+  const q = n => (Number(n) || 0).toLocaleString('pt-PT', { maximumFractionDigits: 3 });
+  const soma = ls.reduce((t, l) => t + (l.tipo === 'capitulo' || l.tipo === 'subcapitulo' ? 0 : val(l)), 0);
+  const nArt = ls.filter(l => l.tipo !== 'capitulo' && l.tipo !== 'subcapitulo').length;
+  const difere = it.total && Math.abs(it.total - soma) > 1;
+  $('verCorpo').innerHTML =
+    '<div class="vo-tot"><span>' + esc((it.cliente || '').replace(/\n+/g, ', ')) + (it.cliente ? ' · ' : '') + esc(progressoEfetivo(it) || '') + ' · ' + nArt + ' artigo' + (nArt !== 1 ? 's' : '') + '</span><span>Total <b>' + fmtEur(difere ? it.total : soma) + '</b></span></div>' +
+    (difere ? '<div class="rev-caixa">As linhas guardadas na plataforma somam ' + fmtEur(soma) + ', diferente do valor registado no histórico. Confirma no Excel qual foi o enviado.</div>' : '') +
+    '<table class="vo-tab"><thead><tr><th scope="col">Nº</th><th scope="col">Descrição</th><th scope="col">Un.</th><th scope="col" class="n">Qtd.</th><th scope="col" class="n">Preço</th><th scope="col" class="n">Total</th></tr></thead><tbody>' +
+    ls.map(l => (l.tipo === 'capitulo' || l.tipo === 'subcapitulo')
+      ? '<tr class="' + l.tipo + '"><td>' + esc(l.capitulo || '') + '</td><td colspan="5">' + esc(l.descricao) + '</td></tr>'
+      : '<tr><td>' + esc(l.capitulo || '') + '</td><td>' + esc(l.descricao) + '</td><td>' + esc(l.unidade) + '</td><td class="n">' + q(l.quantidade) + '</td><td class="n">' + fmtEur(l.preco_unitario) + '</td><td class="n">' + fmtEur(val(l)) + '</td></tr>').join('') +
+    '</tbody></table>';
+  $('verAcoes').innerHTML = '<button class="btn ghost" id="verBtnEditar">✏️ Abrir na Orçamentação</button><button class="btn primario" onclick="verOrcFechar()">Fechar</button>';
+  $('verBtnEditar').onclick = () => {
+    if (atual && sujo && !confirm('Tens alterações por gravar no orçamento aberto na Orçamentação. Abrir este e perdê-las?')) return;
+    verOrcFechar(); mudarTab('orcamentacao'); abrirOrcamento(it.codigo);
+  };
+}
+async function verOrcExcel(it){
+  const p = pastaDoHist(it);
+  if (!p) throw new Error('não tem linhas na plataforma nem encontrei a pasta no SharePoint.');
+  const H = { headers: { apikey: NOVO.key, Authorization: 'Bearer ' + NOVO.key } };
+  const filhos = async item => {
+    const j = await (await fetch(FN_SPFICH + '?acao=filhos&drive=' + encodeURIComponent(p.drive) + '&item=' + encodeURIComponent(item), H)).json();
+    if (!j.ok) throw new Error(j.message || 'não consegui listar a pasta.');
+    return j.ficheiros || [];
+  };
+  const raiz = await filhos(p.item), eX = f => f.excel && !f.pasta && !/^~\$/.test(f.nome);
+  const sub = raiz.find(f => f.pasta && norm(f.nome) === 'orcamentos');
+  let xs = sub ? (await filhos(sub.id)).filter(eX) : [];
+  if (!xs.length) xs = raiz.filter(eX);
+  if (!xs.length) throw new Error('não há nenhum Excel na pasta desta obra.');
+  // os Excel com o código da obra no nome são os nossos; os outros costumam ser mapas do cliente
+  const cod = (String(it.codigo || '').match(/ocWG\d{2}_\d{3}/) || [''])[0], nossos = cod ? xs.filter(f => String(f.nome).includes(cod)) : [];
+  if (nossos.length) xs = nossos;
+  xs.sort((a, b) => String(b.modificado).localeCompare(String(a.modificado)));
+  const r = await fetch(FN_SPFICH + '?acao=descarregar&drive=' + encodeURIComponent(p.drive) + '&item=' + encodeURIComponent(xs[0].id), H);
+  if (!r.ok) throw new Error('não consegui descarregar «' + xs[0].nome + '».');
+  const buf = await r.arrayBuffer();
+  return { wb: XLSX.read(new Uint8Array(buf), { type: 'array' }), buf, nome: xs[0].nome, total: xs.length };
+}
 async function abrirExcelHist(idx){
   const it = histLista[idx];
   if (!it) return;
