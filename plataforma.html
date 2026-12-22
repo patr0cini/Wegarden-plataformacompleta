@@ -138,8 +138,7 @@ tbody tr.clicavel{cursor:pointer}
 tbody tr.clicavel:hover{background:#FAF9F4}
 tbody tr.linha-fora-zona td{opacity:.4;filter:saturate(.4)}
 tbody tr.linha-fora-zona:hover td{opacity:1;filter:saturate(1)}
-#pipCorpo tr .ver-hover{visibility:hidden;white-space:nowrap;margin-left:8px;font-size:12px}
-#pipCorpo tr:hover .ver-hover{visibility:visible}
+#pipCorpo tr .ver-hover{white-space:nowrap;margin-left:8px;font-size:12px}
 .ver-hover a{text-decoration:none;margin-right:8px;color:#4A7C29;font-weight:600}
 .ver-hover a:hover{text-decoration:underline}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
@@ -249,7 +248,12 @@ tfoot td{font-weight:700;font-size:15px;background:var(--branco);border-top:2px 
   max-width:90vw;
 }
 #toast.visivel{opacity:1;transform:translateX(-50%) translateY(0)}
-#toast.erro{background:var(--erro)}
+#toastErros{position:fixed;bottom:76px;left:50%;transform:translateX(-50%);z-index:100001;display:flex;flex-direction:column;gap:8px;width:max-content;max-width:90vw;max-height:40vh;overflow:auto}
+#toastErros:empty{display:none}
+.toast-erro{display:flex;align-items:flex-start;gap:12px;background:var(--erro);color:#fff;padding:9px 10px 9px 16px;border-radius:8px;font-size:13.5px}
+.toast-erro span{flex:1;min-width:0;overflow-wrap:anywhere;padding-top:2px}
+.toast-erro button{background:none;border:none;color:#fff;cursor:pointer;font-size:15px;padding:3px 7px;border-radius:6px}
+.toast-erro button:hover{background:rgba(255,255,255,.18)}
 
 footer{
   text-align:center;color:#A8AB9F;font-size:11.5px;
@@ -258,7 +262,13 @@ footer{
 @media (max-width:900px){
   #editorCabecalho{grid-template-columns:repeat(2,1fr)}
   #editorCabecalho label.c2,#editorCabecalho label.c6{grid-column:span 2}
-  header{padding:0 14px;gap:14px;overflow-x:auto}
+  header{padding:0 14px;gap:0 10px;flex-wrap:wrap}
+  .marca{flex:1;min-width:0;padding:10px 0}
+  .marca small{display:none}
+  nav{order:10;flex:1 0 100%;min-width:0;overflow-x:auto;scrollbar-width:none}
+  nav::-webkit-scrollbar{display:none}
+  .tab{padding:10px 10px 8px;white-space:nowrap}
+  #precosChip{order:11;flex:1 1 100%;min-width:0;white-space:normal;border-radius:8px;margin:6px 0 8px;padding:5px 10px}
   main{padding:16px}
 }
 /* ===== Painel de matching ===== */
@@ -863,7 +873,8 @@ th .si{opacity:.45;font-size:10px}
   </div>
 </div>
 
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="toastErros" role="alert"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
@@ -963,7 +974,7 @@ const FN_EMAIL = NOVO.url + '/functions/v1/email-pedido';
 const FN_SPFICH = NOVO.url + '/functions/v1/sp-ficheiros';
 const FN_LEMBNOTIF = NOVO.url + '/functions/v1/lembretes-notificar';
 const FN_TRIAGEM = NOVO.url + '/functions/v1/triagem-emails';
-const BUILD = '2026-12-11a'; // ← actualizar em CADA publicação (data + letra)
+const BUILD = '2026-12-22a'; // ← actualizar em CADA publicação (data + letra)
 
 // Marca a bandeira/categoria do email no Outlook conforme o estado do pedido, via edge function
 // (credenciais de aplicação — não precisa de login MS). Fire-and-forget: nunca bloqueia nem
@@ -1017,8 +1028,20 @@ function marcarSujo(){ sujo = true; asAgendar(); if (typeof sxAgendarEnvio === '
 
 function toast(msg, tipo){
   const t = $('toast');
+  if (tipo === 'erro') {
+    // os erros ficam no ecrã até serem fechados
+    clearTimeout(t._timer); t.className = '';
+    const cx = $('toastErros');
+    if ([...cx.children].some(e => e.firstChild.textContent === String(msg))) return;
+    const e = document.createElement('div'); e.className = 'toast-erro';
+    const tx = document.createElement('span'); tx.textContent = msg;
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = '✕';
+    b.setAttribute('aria-label', 'Fechar aviso'); b.onclick = () => e.remove();
+    e.append(tx, b); cx.append(e);
+    return;
+  }
   t.textContent = msg;
-  t.className = 'visivel' + (tipo === 'erro' ? ' erro' : '');
+  t.className = 'visivel';
   clearTimeout(t._timer);
   t._timer = setTimeout(() => t.className = '', 3500);
 }
@@ -1138,6 +1161,7 @@ async function carregarPrecos(){
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const ab = await r.arrayBuffer();
     wbPrecos = XLSX.read(ab, { type: 'array' });
+    const folhasAntes = new Set(fornecedores);
     fornecedores = wbPrecos.SheetNames.slice();
     // carregar TODOS os fornecedores para uma única tabela (cada artigo guarda a folha de origem)
     precos = [];
@@ -1150,7 +1174,7 @@ async function carregarPrecos(){
     if (!precos.length) throw new Error('Não encontrei artigos com preço em nenhuma folha.');
     // por defeito, todos os fornecedores ativos
     if (!ACTIVE_SHEETS.size) ACTIVE_SHEETS = new Set(fornecedores);
-    else ACTIVE_SHEETS = new Set([...ACTIVE_SHEETS].filter(s => fornecedores.includes(s)));
+    else ACTIVE_SHEETS = new Set(fornecedores.filter(s => ACTIVE_SHEETS.has(s) || !folhasAntes.has(s)));
     precosInfo = { n: precos.length, quando: new Date() };
     IDF = null; precosTok = null; GENEROS = null; PLANTAS_IDX = null; _espCache.clear(); _palCache.clear();
     construirChipsFornecedor();
@@ -1310,7 +1334,7 @@ async function carregarPedidos(){
     fuAtualizarBadge();
     estadoTriagem();
     atualizarBadgeNovos();
-    talvezAbrirNovos();         // Fase 1: pop-up de novos pedidos por confirmar (auto, 1x por carregamento)
+    talvezAbrirNovos();         // actualiza o contador de novos por confirmar (a janela já não abre sozinha)
     reconciliarNoSharePoint();  // marca "No SharePoint" os que já têm pasta mas ainda estão "Não iniciado"
   } catch (e) {
     $('pipCorpo').innerHTML = '<tr><td colspan="11" class="vazio">Não foi possível ler a pipeline — ' + esc(e.message) + '</td></tr>';
@@ -1447,6 +1471,28 @@ async function registarIgnorar(tipo, valor, motivo){
   } catch (e) { console.warn('triagem_ignorar:', e.message); }
 }
 
+// Pergunta, depois de apagar/rejeitar, se o REMETENTE também fica bloqueado (por omissão: só este email)
+function perguntarBloqueioRemetente(email){
+  return new Promise(res => {
+    const ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:100000;display:flex;align-items:center;justify-content:center';
+    const cx = document.createElement('div');
+    cx.style.cssText = 'background:#fff;border-radius:10px;padding:22px 24px;max-width:440px;font:14px/1.5 system-ui,sans-serif;box-shadow:0 10px 40px rgba(0,0,0,.3)';
+    const t = document.createElement('div');
+    t.innerHTML = '<b>Bloquear também o remetente?</b><br><br>«<span class="bq-em"></span>»<br><br>'
+      + '<span style="color:#555">Se bloqueares, <b>nunca mais</b> entra nenhum pedido deste endereço. Podes desbloquear mais tarde.</span>';
+    t.querySelector('.bq-em').textContent = email;
+    const bt = document.createElement('div');
+    bt.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;margin-top:18px';
+    const mk = (txt, val, prim) => { const b = document.createElement('button'); b.textContent = txt;
+      b.style.cssText = 'padding:8px 14px;border-radius:6px;border:1px solid #bbb;cursor:pointer;font-size:14px;' + (prim ? 'background:#2d6a4f;color:#fff;border-color:#2d6a4f' : 'background:#fff');
+      b.onclick = () => { ov.remove(); res(val); }; return b; };
+    const so = mk('Só este email', false, true), bl = mk('Bloquear remetente', true, false);
+    bt.append(bl, so); cx.append(t, bt); ov.append(cx); document.body.append(ov); so.focus();
+    ov.addEventListener('keydown', e => { if (e.key === 'Escape') { ov.remove(); res(false); } });
+  });
+}
+
 async function apagarPedido(id){
   const p = pedidos.find(x => String(x.id) === String(id));
   if (!p) return;
@@ -1465,7 +1511,7 @@ async function apagarPedido(id){
     await db(PIPELINE, 'pedidos?id=eq.' + encodeURIComponent(id), { method:'DELETE', headers:{ 'Prefer':'return=minimal' } });
     if (p.origem_email_id) await registarIgnorar('email_id', p.origem_email_id, 'apagado: ' + nome);
     // ruído recorrente do mesmo endereço (respostas/threads têm id diferente) → oferecer bloqueio do remetente
-    if (veioDeEmail && p.email && confirm('Bloquear TODOS os futuros emails de «' + p.email + '»?\n\nOK = nunca mais entram na pipeline (útil para remetentes repetidos)\nCancelar = só este email fica bloqueado.'))
+    if (veioDeEmail && p.email && await perguntarBloqueioRemetente(p.email))
       await registarIgnorar('remetente', p.email.toLowerCase(), 'bloqueado ao apagar ' + nome);
     pedidos = pedidos.filter(x => String(x.id) !== String(id));
     toast('Pedido apagado da pipeline');
@@ -1480,7 +1526,6 @@ async function apagarPedido(id){
    ✓ Confirmar (cria pasta + arquiva email)  ·  🚫 Fora de zona  ·  ✕ Rejeitar.
    ============================================================ */
 let novosAdiados = new Set();   // ids adiados nesta sessão («Depois»)
-let novosJaAbriu = false;       // auto-abrir só uma vez por carregamento
 const emailCacheNovos = {};     // pid -> mensagem escolhida (evita repetir pesquisas)
 let proxNumSP = null;           // próximo nº de código livre em 2026 (lido do SharePoint via app creds)
 
@@ -1491,7 +1536,7 @@ async function carregarProximoCodigoSP(){
     const j = await r.json();
     if (!j.ok || !j.pastas) return null;
     let max = 0;
-    for (const pp of j.pastas) { const m = String(pp.codigo || '').match(/^ocWG26_(\d+)$/i); if (m) { const n = +m[1]; if (n > max) max = n; } }
+    for (const pp of j.pastas) { const m = String(pp.codigo || '').match(/^ocWG26_(\d+)(?:\.\d+)?$/i); if (m) { const n = +m[1]; if (n > max) max = n; } }
     proxNumSP = max ? max + 1 : null;
     return proxNumSP;
   } catch (_) { return null; }
@@ -1511,10 +1556,14 @@ function atualizarBadgeNovos(){
   if (n > 0) { b.style.display = ''; b.textContent = '🆕 ' + n + ' novo' + (n !== 1 ? 's' : '') + ' por confirmar'; }
   else b.style.display = 'none';
 }
-function talvezAbrirNovos(){
-  if (novosJaAbriu) return;
-  if (novosPendentes().length) { novosJaAbriu = true; abrirNovosPedidos(); }
-}
+// já não abre sozinho: só o botão «N novos por confirmar»
+function talvezAbrirNovos(){ atualizarBadgeNovos(); }
+// Esc fecha a janela dos novos, só quando é ela que está por cima (captura: antes dos Esc das janelas filhas)
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !$('novosOverlay').classList.contains('aberto')) return;
+  const topo = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  if (topo && $('novosOverlay').contains(topo)) novosFechar();
+}, true);
 
 function badgeNovo(p){
   if (p.estado === 'Fora de Zona') return '<span class="np-badge fora">🚫 fora de zona</span>';
@@ -1869,6 +1918,8 @@ async function rejeitarNovo(pid){
   try {
     await db(PIPELINE, 'pedidos?id=eq.' + encodeURIComponent(p.id), { method:'DELETE', headers:{ 'Prefer':'return=minimal' } });
     if (p.origem_email_id) await registarIgnorar('email_id', p.origem_email_id, 'rejeitado: ' + (p.pedido || ''));
+    if (p.origem_email_id && p.email && await perguntarBloqueioRemetente(p.email))
+      await registarIgnorar('remetente', p.email.toLowerCase(), 'bloqueado ao rejeitar ' + (p.pedido || ''));
     pedidos = pedidos.filter(x => String(x.id) !== String(p.id));
     removerCardNovo(pid);
     renderPipeline();
@@ -1922,10 +1973,83 @@ function ligarRender(){
   ).join('') : '<div style="padding:14px;color:var(--cinza);font-size:13px">Nenhuma pasta encontrada com essa pesquisa.</div>';
 }
 
+// ---- Uma pasta por construtora: ocWG26_246.1 AOC, ocWG26_246.2 ABA… ----
+function dominioEmpresa(email){
+  const m = String(email || '').toLowerCase().match(/@([^>\s]+)/);
+  if (!m) return '';
+  const partes = m[1].split('.');
+  const n = partes.length;
+  let base = n >= 3 && /^(com|co|org|net)$/.test(partes[n - 2]) ? partes[n - 3] : (partes[n - 2] || partes[0]);
+  return base;
+}
+function codigoBase(c){ return String(c || '').replace(/\.\d+$/, ''); }
+// cria a pasta da nova construtora; o «.1» só é atribuído à primeira quando aparece a segunda
+async function criarPastaVariante(p, pp, empresa){
+  try {
+    try { spMsal(); } catch (e) { toast(e.message, 'erro'); return; }
+    if (!spConta) { toast('Liga primeiro a conta Microsoft (cria uma pasta normal uma vez).', 'erro'); return; }
+    const B = codigoBase(pp.codigo);
+    const irmaos = pastasSharePoint.filter(x => codigoBase(x.codigo) === B);
+    const comSufixo = irmaos.map(x => (String(x.codigo).match(/\.(\d+)$/) || [])[1]).filter(Boolean).map(Number);
+    const empNome = empresa.charAt(0).toUpperCase() + empresa.slice(1);
+    const base2026 = await gResolverUrl(SP_BASE_URL_2026);
+    const driveId = base2026.parentReference && base2026.parentReference.driveId;
+    if (!driveId || !base2026.id) throw new Error('não localizei a pasta de 2026');
+    const obra = String(pp.nome || '').replace(/^ocWG26_\d{3}(\.\d+)?\s*/, '').trim();
+    let N;
+    if (!comSufixo.length) {
+      // primeira vez: a pasta existente passa a .1 (se o SharePoint deixar — pode estar bloqueada por ficheiro aberto)
+      N = 2;
+      const antigo = await gResolverUrl(pp.webUrl);
+      const dom1 = pedidos.find(x => x.sharepoint_url === pp.webUrl);
+      const emp1 = dom1 ? dominioEmpresa(dom1.email) : '';
+      const nomeNovo = antigo.name.replace(/^ocWG26_(\d{3})/, 'ocWG26_$1.1') + (emp1 ? ' - ' + emp1.charAt(0).toUpperCase() + emp1.slice(1) : '');
+      try {
+        const rr = await (await gFetch('/drives/' + driveId + '/items/' + antigo.id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: nomeNovo }) })).json();
+        const velha = pp.webUrl;
+        for (const x of pedidos.filter(x => x.sharepoint_url === velha)) {
+          await db(PIPELINE, 'pedidos?id=eq.' + encodeURIComponent(x.id), { method: 'PATCH', headers: { 'Prefer': 'return=minimal' }, body: JSON.stringify({ sharepoint_url: rr.webUrl }) });
+          x.sharepoint_url = rr.webUrl;
+        }
+        pp.webUrl = rr.webUrl; pp.codigo = B + '.1'; pp.nome = rr.name;
+      } catch (e) {
+        alert('Não consegui renomear a pasta existente para ' + B + '.1 (provavelmente há um ficheiro aberto lá dentro).\nA nova pasta é criada na mesma como ' + B + '.2; renomeia a antiga à mão depois.');
+      }
+    } else N = Math.max.apply(null, comSufixo) + 1;
+    const nome = (B + '.' + N + ' ' + obra + ' - ' + empNome).replace(/[\\/:*?"<>|]/g, '-').trim();
+    toast('A criar ' + nome + '…');
+    const pasta = await (await gFetch('/drives/' + driveId + '/items/' + base2026.id + '/children', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: nome, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' })
+    })).json();
+    for (const sub of ['Orçamentos', 'Emails', 'Peças Desenhadas']) {
+      try { await gFetch('/drives/' + driveId + '/items/' + pasta.id + '/children', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: sub, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }) }); } catch (_) {}
+    }
+    const corpo = { sharepoint_url: pasta.webUrl, associado_a: null };
+    if (!p.estado || p.estado === 'Não iniciado' || p.estado === 'Novo') corpo.estado = 'No SharePoint';
+    await db(PIPELINE, 'pedidos?id=eq.' + encodeURIComponent(p.id), { method: 'PATCH', headers: { 'Prefer': 'return=minimal' }, body: JSON.stringify(corpo) });
+    p.sharepoint_url = pasta.webUrl; p.associado_a = null; if (corpo.estado) p.estado = corpo.estado;
+    if (corpo.estado && p.origem_email_id) marcarCategoriaEmail(p.origem_email_id, corpo.estado);
+    pastasSharePoint.push({ codigo: B + '.' + N, nome, obra, webUrl: pasta.webUrl });
+    removerCardNovo(p.id);
+    renderPipeline();
+    toast('✓ ' + B + '.' + N + ' criada — a arquivar o email…');
+    arquivarEmailAuto(p.id);
+  } catch (e) { toast('Erro ao criar pasta da construtora: ' + String(e.message || e), 'erro'); }
+}
+
 async function ligarEscolhida(i){
   const p = LIGAR, pp = pastasSharePoint[i];
   if (!p || !pp) return;
   const modo = LIGAR_ASSOC_NOVO;
+  if (modo) {
+    const pr = pedidos.find(x => x.sharepoint_url && String(x.id) !== String(p.id) && codigoDaPasta(x.sharepoint_url) === pp.codigo);
+    const dp = dominioEmpresa(p.email), dpr = pr ? dominioEmpresa(pr.email) : '';
+    if (pr && dp && dpr && dp !== dpr && confirm('Este pedido é de OUTRA construtora (' + dp + ' ≠ ' + dpr + ') para a mesma obra.\n\nOK = criar pasta própria (ocWG26_NNN.N)\nCancelar = associar à mesma pasta')) {
+      LIGAR = null; LIGAR_ASSOC_NOVO = false; emFechar();
+      return criarPastaVariante(p, pp, dp);
+    }
+  }
   const usada = pedidos.some(x => x.sharepoint_url && String(x.id) !== String(p.id) && codigoDaPasta(x.sharepoint_url) === pp.codigo);
   if (usada && !modo && !confirm('A pasta ' + pp.codigo + ' já está ligada a outro pedido.\n\nLigar este pedido à MESMA pasta?')) return;
   try {
@@ -2132,7 +2256,7 @@ async function proximoCodigo2026(){
     const j = await gJson(url);
     for (const it of (j.value || [])) {
       if (!it.folder) continue;
-      const m = String(it.name || '').match(/^ocWG26_(\d{1,4})/i);
+      const m = String(it.name || '').match(/^ocWG26_(\d{1,4})(?:\.\d+)?/i);
       if (m) { const n = parseInt(m[1], 10); if (n > maxN) maxN = n; }
     }
     url = j['@odata.nextLink'] || null;
@@ -2728,7 +2852,7 @@ function codigoDaPasta(url){
   if (!url) return '';
   let s = String(url);
   try { s = decodeURIComponent(s); } catch (_) { /* usa o original */ }
-  const m = s.match(/ocWG\d{2}_\d{3}/);
+  const m = s.match(/ocWG\d{2}_\d{3}(?:\.\d+)?/);
   return m ? m[0] : '';
 }
 
@@ -3519,7 +3643,9 @@ function prepararIndice(){
   for (const w in df) IDF[w] = Math.log((N + 1) / (df[w] + 1));
 }
 
-function searchPrecos(query, topN){
+// reserva > 0: além dos topN, junta sempre os `reserva` melhores das folhas «Preços de Venda …», para que as
+// tabelas de fornecedor (muito maiores) não os empurrem para fora da lista de candidatos.
+function searchPrecos(query, topN, reserva){
   prepararIndice();
   if (!IDF) return [];
   const qk = kwSP(query);
@@ -3550,7 +3676,14 @@ function searchPrecos(query, topN){
     if (score > 0.12) out.push([score, j]);
   }
   out.sort((a, b) => b[0] - a[0]);
-  return out.slice(0, topN);
+  return comReservaVenda(out, topN, reserva, x => x[1]);
+}
+function comReservaVenda(lista, topN, reserva, idx){
+  const topo = lista.slice(0, topN);
+  if (!reserva || lista.length <= topN) return topo;
+  let n = topo.filter(x => eVenda(idx(x))).length;
+  for (let i = topN; i < lista.length && n < reserva; i++) if (eVenda(idx(lista[i]))) { topo.push(lista[i]); n++; }
+  return topo;
 }
 
 /* ============================================================
@@ -3852,7 +3985,7 @@ function candidatosMatch(descricao, unidade, topN){
   const bq = binomio(descricao);
   const ctx = { eq: especsDe(descricao), q: new Set(qk), qId: palavrasIdentidade(qk), bq, haEspecie: false };
   const vistos = new Map();
-  for (const [lex, j] of searchPrecos(descricao, Math.max(topN, 40))) vistos.set(j, lex);
+  for (const [lex, j] of searchPrecos(descricao, Math.max(topN, 40), 40)) vistos.set(j, lex);
   const chave = t => norm(String(t).replace(/^.*›/, ' ')).replace(/[^a-z0-9]+/g, '');
   const kq = chave(descricao);
   const qSet = new Set(qk); let qTot = 0; const NlogN = Math.log(precos.length + 1);
@@ -3874,7 +4007,7 @@ function candidatosMatch(descricao, unidade, topN){
   for (const [j, lex] of vistos) { const r = avaliarCandidato(descricao, unidade, j, lex, ctx); r.j = j; r.lex = lex; r.exato = chave(precos[j].d) === kq; out.push(r); }
   const pv = j => (/venda/i.test(precos[j].f || '') ? 1 : 0);
   out.sort((x, y) => (y.score - x.score) || (y.exato - x.exato) || (pv(y.j) - pv(x.j)) || (y.lex - x.lex) || (x.j - y.j));
-  return out.slice(0, topN);
+  return comReservaVenda(out, topN, Math.min(topN, 40), r => r.j);
 }
 
 // → { score, j } do melhor candidato que passa as guardas, ou null.
@@ -5478,7 +5611,7 @@ function renderHistorico(){
     const iconeExcel = urlPasta
       ? ' <a href="#" onclick="event.stopPropagation(); abrirExcelHist(' + idx + '); return false" title="Abrir o Excel do orçamento (o mais recente da pasta)" style="text-decoration:none">📊</a>'
       : '';
-    const iconeEnviar = (urlPasta && /^ocWG26_\d{3}$/.test(it.codigo || ''))
+    const iconeEnviar = (urlPasta && /^ocWG26_\d{3}(\.\d+)?$/.test(it.codigo || ''))
       ? ' <a href="#" onclick="event.stopPropagation(); abrirEnvioOrcamento(\'' + esc(it.codigo) + '\'); return false" title="Enviar orçamento — cria um rascunho de resposta ao email do pedido, com o orçamento em anexo" style="text-decoration:none">✉️</a>'
       : '';
     const iconeEliminar = it.soSharePoint
@@ -5931,7 +6064,7 @@ function abrirHistEdit(idx){
   histEditIdx = idx;
   const corChip = it.antigo ? 'cinza' : (it.soSharePoint ? 'roxo' : 'verde');
   $('histTitulo').innerHTML = esc(it.codigo) + ' <span class="chip ' + corChip + '">' + esc(it.fonte) + '</span>';
-  $('histBtnEnviar').style.display = /^ocWG26_\d{3}$/.test(it.codigo || '') ? '' : 'none';
+  $('histBtnEnviar').style.display = /^ocWG26_\d{3}(\.\d+)?$/.test(it.codigo || '') ? '' : 'none';
   const r = it.raw;
   const fus = it.followups.length
     ? '<div class="full"><label>Follow-ups e notas registadas</label><ul class="followups" style="margin:0">' +
