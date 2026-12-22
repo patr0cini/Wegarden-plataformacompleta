@@ -344,6 +344,13 @@ footer{
 .ln-auto{display:inline-block;margin-left:6px;font-size:10px;font-weight:700;color:#2f6b2a;background:#e7f2e2;border:1px solid #cfe6c6;border-radius:10px;padding:1px 6px;vertical-align:middle}
 .ln-auto-row td{background:#f6faf4}
 .ln-xl{margin-left:5px;font-size:11px}
+.ln-pq{font-size:11px;color:var(--cinza);padding:1px 6px 3px;width:0;min-width:100%;box-sizing:border-box;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ln-pq.sug,.ln-pq.cotar{white-space:normal}.ln-pq.sug{color:#5a4a12}.ln-pq.sug .btn,.ln-pq.cotar .btn{padding:1px 8px;font-size:11px}
+.ln-pq.cotar{color:#a33;font-weight:600}
+.rev-item{border:1px solid #e4e4e4;border-left:4px solid #c9a227;border-radius:8px;padding:8px 12px;margin-top:8px;font-size:13px}
+.rev-item[role=button]{cursor:pointer}.rev-item[role=button]:hover,.rev-item[role=button]:focus-visible{background:#f7f9f5;outline:2px solid #4A7C29}
+.rev-item.g3{border-left-color:#a33}.rev-d{color:var(--cinza);font-size:12px;margin-bottom:2px}.rev-v{font-weight:600;margin-top:2px}
+.rev-caixa{background:#fffaf0;border:1px solid #ead9a8;border-radius:8px;padding:10px 12px;margin-bottom:12px}.rev-caixa summary{cursor:pointer}
 .am-resumo{text-align:center;padding:10px 0}
 .am-resumo .nums{display:flex;justify-content:center;gap:26px;margin-top:14px}
 .am-resumo .nums > div{display:flex;flex-direction:column;font-size:12px;color:var(--cinza)}
@@ -511,6 +518,7 @@ th .si{opacity:.45;font-size:10px}
         <button class="btn ghost" onclick="fecharEditor()">← Voltar</button>
         <span class="sep"></span>
         <span id="spOrigemLabel" style="font-size:12px;color:var(--cinza);display:none">☁ <span id="spOrigemNome"></span></span>
+        <button class="btn ghost" onclick="revAbrir()" title="Procura enganos: preço de m³ em m², preço de outro vaso, artigos iguais com preços diferentes, alternativas somadas">🔍 Rever preços</button>
         <button class="btn ghost" onclick="exportarExcel()">Exportar Excel</button>
         <button class="btn ghost" id="btnGuardarSP" onclick="spGuardarExcel()" title="Guardar no SharePoint">☁ Guardar no SharePoint</button>
         <button class="btn primario" onclick="guardarOrcamento()">Guardar</button>
@@ -555,7 +563,7 @@ th .si{opacity:.45;font-size:10px}
         <button class="btn ghost mini" onclick="adicionarLinha('subcapitulo')">+ Subcapítulo</button>
         <button class="btn ghost mini" onclick="adicionarLinha('artigo')">+ Linha manual</button>
         <span class="sep"></span>
-        <button class="btn primario mini" onclick="autoPreencher()" title="Preenche os artigos sem preço em que o preço da tabela tem pelo menos 60% de probabilidade de estar certo (calibrado com os orçamentos enviados). Confirma sempre as linhas ⚡.">⚡ Auto ≥90%</button>
+        <button class="btn primario mini" onclick="autoPreencher()" title="Preenche os artigos sem preço com pelo menos 60% de confiança, pela tabela e pelos orçamentos anteriores. Nas outras linhas deixa uma sugestão com o motivo. Confirma sempre as linhas ⚡.">⚡ Orçamentar</button>
         <button class="btn ghost mini" onclick="matchAutomatico()" title="Percorrer os artigos sem preço e sugerir correspondências da tabela, uma a uma">⚡ Match manual</button>
         <button class="btn ghost mini" onclick="document.getElementById('importFile').click()" title="Importar um ou vários mapas de quantidades do computador (frações/pisos da mesma obra — o preço de artigos iguais propaga-se)">⬆ Importar do computador</button>
         <button class="btn ghost mini" onclick="spAbrir()" title="Abrir mapa de quantidades a partir do SharePoint">☁ Importar do SharePoint</button>
@@ -693,6 +701,14 @@ th .si{opacity:.45;font-size:10px}
     </div>
     <div class="am-corpo" id="amCorpo"></div>
     <div class="am-acoes" id="amAcoes"></div>
+  </div>
+</div>
+
+<div id="revOverlay" class="am-overlay" role="dialog" aria-modal="true" aria-labelledby="revTitulo">
+  <div class="am-caixa" style="max-width:720px">
+    <div class="am-cab"><b id="revTitulo">⚠ Rever antes de seguir</b></div>
+    <div class="am-corpo" id="revCorpo"></div>
+    <div class="am-acoes" id="revAcoes"></div>
   </div>
 </div>
 
@@ -974,7 +990,7 @@ const FN_EMAIL = NOVO.url + '/functions/v1/email-pedido';
 const FN_SPFICH = NOVO.url + '/functions/v1/sp-ficheiros';
 const FN_LEMBNOTIF = NOVO.url + '/functions/v1/lembretes-notificar';
 const FN_TRIAGEM = NOVO.url + '/functions/v1/triagem-emails';
-const BUILD = '2026-12-22d'; // ← actualizar em CADA publicação (data + letra)
+const BUILD = '2026-12-22e'; // ← actualizar em CADA publicação (data + letra)
 
 // Marca a bandeira/categoria do email no Outlook conforme o estado do pedido, via edge function
 // (credenciais de aplicação — não precisa de login MS). Fire-and-forget: nunca bloqueia nem
@@ -3084,7 +3100,7 @@ async function abrirOrcamento(id){
     atual = {
       novo: false,
       header: hs[0],
-      linhas: ls.map(l => ({ tipo: l.tipo || 'artigo', codigo: l.codigo_artigo, descricao: l.descricao, unidade: l.unidade || '', quantidade: Number(l.quantidade) || 0, preco_unitario: Number(l.preco_unitario) || 0, _row: l.sp_row || undefined, _fromFile: !!l.sp_row, _auto: l.auto_pct || undefined }))
+      linhas: ls.map(l => ({ tipo: l.tipo || 'artigo', codigo: l.codigo_artigo, descricao: l.descricao, unidade: l.unidade || '', quantidade: Number(l.quantidade) || 0, preco_unitario: Number(l.preco_unitario) || 0, _row: l.sp_row || undefined, _fromFile: !!l.sp_row, _auto: l.auto_pct || undefined, _porque: l.notas || undefined }))
     };
     // restaurar a ligação ao Excel original (origem + mapa de colunas), se existir,
     // para que continuar este orçamento preencha o ficheiro original e não regenere
@@ -3286,7 +3302,7 @@ function sxCelulasDe(l, k, tudo){
 function sxAplicarDoExcel(l, e){
   const i = atual.linhas.indexOf(l);
   l.preco_unitario = e.p; if (e.q !== null) l.quantidade = e.q;
-  delete l._auto; l._doExcel = true;
+  delete l._auto; v4Limpa(l); l._doExcel = true;
   const set = (f, v) => { const inp = document.querySelector('#linhasCorpo input[data-i="' + i + '"][data-f="' + f + '"]'); if (inp && document.activeElement !== inp) inp.value = v; };
   set('preco_unitario', l.preco_unitario); set('quantidade', l.quantidade);
   const cel = $('lt' + i); if (cel) cel.textContent = fmtEur((l.quantidade || 0) * (l.preco_unitario || 0));
@@ -3459,6 +3475,7 @@ function abrirEditor(){
   actualizarSpOrigemLabel();
   renderLinhas();
   sujo = false; // abrir não conta como alteração
+  v4Carregar();
   if (sx) sxParar();
   sxGarantir();
 }
@@ -3524,7 +3541,7 @@ function renderLinhas(){
       '<td class="col-num clicavel" onclick="abrirMatching(' + i + ')" title="Procurar na tabela de preços">' + l.num +
         (l._auto ? '<span class="ln-auto" title="Preenchido automaticamente (' + l._auto + '%) — valida ou edita">⚡' + l._auto + '%</span>' : '') +
         (l._doExcel ? '<span class="ln-xl" title="Alterado no Excel">📗</span>' : '') + '</td>' +
-      '<td><input data-i="' + i + '" data-f="descricao" value="' + esc(l.descricao) + '" placeholder="Descrição"></td>' +
+      '<td><input data-i="' + i + '" data-f="descricao" value="' + esc(l.descricao) + '" placeholder="Descrição">' + lnPorque(l, i) + '</td>' +
       '<td><input data-i="' + i + '" data-f="unidade" value="' + esc(l.unidade) + '" placeholder="un"></td>' +
       '<td><input class="num" data-i="' + i + '" data-f="quantidade" value="' + (l.quantidade ?? '') + '"></td>' +
       '<td><input class="num" data-i="' + i + '" data-f="preco_unitario" value="' + (l.preco_unitario ?? '') + '"></td>' +
@@ -3542,6 +3559,7 @@ $('linhasCorpo').addEventListener('input', e => {
   const l = atual.linhas[i]; if (!l) return;
   marcarSujo();
   // editar a linha = validação do orçamentista → retira a marca de auto-preenchido
+  if ((l._porque || l._sug || l._cotar) && (f === 'preco_unitario' || f === 'descricao')) { v4Limpa(l); inp.closest('tr').querySelectorAll('.ln-pq').forEach(p => p.remove()); }
   if (l._auto && (f === 'preco_unitario' || f === 'descricao')) {
     delete l._auto;
     const tr = inp.closest('tr'); if (tr) { tr.classList.remove('ln-auto-row'); const b = tr.querySelector('.ln-auto'); if (b) b.remove(); }
@@ -4064,6 +4082,8 @@ function v3Tok(s){
 // tamanhos escritos de outras formas: «Lt 2,5», «V=5L», «C-1L», «V 1 Lts», «T80-100»
 function v3Esp(t, planta){
   return especsDe(String(t || '')
+    .replace(/\b[vc]\s?\d{1,3}(?:[.,]\d)?\s*l?\s*\(\s*(\d{1,2}(?:[.,]\d)?)\s*l(?:ts?)?\s*\)/gi, ' V$1L')      // «C5L (1lt)»: o que se fornece é o de 1 L
+    .replace(/\bAFr?\d*\b/g, ' Tab28')                                                                  // alvéolo florestal
     .replace(/\b([vc])\s*[=:.\-]?\s*(\d{1,4}(?:[.,]\d)?)\s*(?=l(?:ts?|itros?)?\b)/gi, ' $1$2')
     .replace(/\blts?\.?\s*[=:\-]?\s*(\d{1,3}(?:[.,]\d)?)(?![\d.,]*\s*[\/x])\b/gi, ' V$1L')
     .replace(/\bT\s?(\d{2,3})\s*-\s*(\d{2,3})\b/g, ' alt. $1-$2cm'), planta);
@@ -4071,9 +4091,10 @@ function v3Esp(t, planta){
 /* Linha que só diz ONDE («na área de cedência», «Logradouro 2», «Edifício A», «Piso 1»): o artigo é o título
    acima («Prunus spinosa, Lt 4,5»). Só conta se TODAS as palavras forem de localização. */
 const V3_LUG = new Set('area zona cedencia condominio publico publica privado privada comum logradouro lote bloco edificio piso fase moradia villa vila saguao patio terraco cave tardoz frente lateral norte sul este oeste nascente poente central exterior interior envolvente envolvencia entrada setor sector parcela talhao nucleo corpo quarteirao restante geral total'.split(' ').map(w => v3Raiz(w)));
-const V3_LUGP = new Set('jardim canteiro floreira talude cobertura fachada parque rua praca passeio espaco verde'.split(' ').map(w => v3Raiz(w)));   // só com «em/na/no…» à frente: «Floreira» sozinha é um artigo
+const V3_LUGP = new Set('jardim canteiro floreira talude cobertura fachada parque rua praca passeio espaco verde linha agua atravessa'.split(' ').map(w => v3Raiz(w)));   // só com «em/na/no…» à frente: «Floreira» sozinha é um artigo
 function v3SoLugar(d){
-  const s = norm(d); if (!s || s.length > 70) return false;
+  let s = norm(d); if (/^\W*(?:em|na|no|nas|nos)\b/.test(s)) s = s.replace(/,\s*incluindo .*$/, '');
+  if (!s || s.length > 70) return false;
   const p = /^\W*(?:em|na|no|nas|nos|para|ao)\b/.test(s), w = v3Tok(s).filter(x => !/\d/.test(x));
   if (!w.length) return false;
   return w.every(x => V3_LUG.has(x) || (p && V3_LUGP.has(x))) || /^(?:lote|bloco|edificio|piso|zona|fase|villa|moradia|logradouro)\s+[a-z0-9]{1,3}$/.test(s);
@@ -4098,6 +4119,8 @@ const v3Pos = i => 0.25 + 0.75 * Math.exp(-i / 10);          // o início da des
 function v3Pesos(toks){ const m = new Map(); toks.forEach((w, i) => { if (!m.has(w)) m.set(w, V3.idf(w) * v3Pos(i)); }); return m; }
 function v3Ident(toks){ return toks.filter(w => !/\d/.test(w) && !V3_GEN.has(w)); }
 function v3Fraco(toks){ const id = v3Ident(toks); return id.length === 0 || (id.length === 1 && V3.idf(id[0]) < 5); }
+// fornecer/executar ≠ abater, demolir, remover, transplantar, recuperar… (só o início da descrição conta)
+const v3Oper = s => { const m = /\b(abate|demolic|remoc|retirada|levantamento|arranque|desmont|transplant|reposic|repor|recuperac|reparac|recoloc|protecc?a?o? de arv)/.exec(norm(String(s).replace(/^.*›/, ' ')).slice(0, 45)); return m ? m[1].slice(0, 4) : ''; };
 const v3Modulo = s => /\bmodulos?\b|\bmistura\b|\bcompost[oa]s? por\b|\bmacico\b|\bespecies\b.*\bseguintes\b/.test(norm(s));
 function v3Especies(s){                                       // quantas espécies diferentes aparecem (géneros conhecidos)
   const g = new Set(); for (const w of palavrasPlanta(s)) if (GENEROS.has(w)) g.add(w); return g.size;
@@ -4171,9 +4194,10 @@ function v3Carac(q, j){
   const cid = v3Ident(V3.tok[j]).filter(w => V3.idf(w) >= 1.5).slice(0, 3);
   const hq = q.id.length ? q.id.filter(w => c.has(w)).length / q.id.length : 0, hc = cid.length ? cid.filter(w => q.set.has(w)).length / cid.length : 0;
   if (Math.min(hq, hc) < 0.5) av.push('outro artigo?');
+  const opX = v3Oper(q.texto) !== v3Oper(a.d); if (opX) av.push('outra operação');
   const fracoC = v3Fraco(V3.tok[j]) && !b;
   if (fracoC) av.push('descrição incompleta na tabela'); if (q.fraco) av.push('descrição incompleta na linha');
-  return { planta: false, av, duro: uD || outra || sop || conf > 0, covQ, x: [1, exato, venda, uD ? 1 : 0, uN ? 1 : 0, covQ, covC, Math.min(covQ, covC), covQ * covC, hq, hc, q.id[0] && q.id[0] === cid[0] ? 1 : 0, conf ? 1 : 0, Math.min(ig, 2), fal ? 1 : 0, jac < 0 ? 1 : 0, jac < 0 ? 0 : jac, nq.size && !nc.size ? 1 : 0, !nq.size && nc.size ? 1 : 0, q.fraco ? 1 : 0, fracoC ? 1 : 0, q.usouCtx ? 1 : 0, outra ? 1 : 0, sop ? 1 : 0, Math.abs(Math.log((V3.tok[j].length + 1) / (q.toks.length + 1)))] };
+  return { planta: false, av, duro: uD || outra || sop || conf > 0 || opX, covQ, x: [1, exato, venda, uD ? 1 : 0, uN ? 1 : 0, covQ, covC, Math.min(covQ, covC), covQ * covC, hq, hc, q.id[0] && q.id[0] === cid[0] ? 1 : 0, conf ? 1 : 0, Math.min(ig, 2), fal ? 1 : 0, jac < 0 ? 1 : 0, jac < 0 ? 0 : jac, nq.size && !nc.size ? 1 : 0, !nq.size && nc.size ? 1 : 0, q.fraco ? 1 : 0, fracoC ? 1 : 0, q.usouCtx ? 1 : 0, outra ? 1 : 0, sop ? 1 : 0, Math.abs(Math.log((V3.tok[j].length + 1) / (q.toks.length + 1)))] };
 }
 // pesos calibrados a 22/12/2026 com 2656 linhas de orçamentos enviados (certo = preço a menos de 25% do que foi enviado)
 const V3_PG = [-3.308, 0.283, 0.917, -1.02, -0.176, 1.372, -0.265, 2.975, -1.973, 0.607, 0.502, 0.104, -0.037, 0.455, -0.182, 0.178, 0.375, -0.392, -0.358, 0.261, -0.219, 0.226, -0.43, -0.599, -0.201];
@@ -4233,6 +4257,172 @@ const manutLinha = (linhas, i) => eManutencao(artigoDaLinha(linhas, i));
 function candidatosMatch(descricao, unidade, topN, ctx){ return v3Avaliar(descricao, unidade, ctx, 40, 40).l.slice(0, topN); }
 function melhorMatchAuto(descricao, unidade, ctx){ return v3Decidir(descricao, unidade, ctx); }
 
+/* ============================================================
+   MATCH v4 — por cima do v3: aprende com os orçamentos guardados, faz contas (vaso, espessura) e explica-se
+   ============================================================ */
+let APREND = new Map(), APREND_N = 0;
+const v4Fmt = n => (Math.round(n * 100) / 100).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+const v4Arr = p => p < 20 ? Math.round(p * 20) / 20 : Math.round(p * 2) / 2;
+const v4Med = a => { a = [...a].sort((x, y) => x - y); return a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2; };
+const v4Un = u => normUnid(u) || '';
+// chave de «o mesmo artigo»: planta = espécie+variedade+tamanho; resto = o texto (com o título, se a linha depender dele)
+function v4Chave(d, u, ctx){
+  d = String(d || ''); if (ctx && v3SoLugar(d)) { d = String(ctx); ctx = ''; }
+  const b = binomio(d);
+  if (b && !v3Modulo(d) && v3Especies(d) <= 1) {
+    const e = v3Tamanho(d, ctx), t = [[...e.pap].join('/'), [...e.vaso].join('/'), e.pap.size || e.vaso.size ? '' : (e.alt || []).join('-')].join(';');
+    return 'P|' + b.g + ' ' + b.e + '|' + variedade(b).slice().sort().join(' ') + '|' + t + '|' + v4Un(u);
+  }
+  const c = v3Chave(d); if (c.length < 4) return '';
+  const tk = v3Tok(d), dep = !v3Ident(tk).length || (v3Fraco(tk) && ctx);
+  return 'T|' + (dep ? v3Chave(ctx || '') + '>' : '') + c + '|' + v4Un(u);
+}
+// linhas: [{o:orçamento, d, u, p, ctx}] — só preços postos por pessoas
+function v4Aprender(linhas){
+  v3Preparar(); APREND = new Map(); APREND_N = 0;
+  for (const l of linhas) { if (!(l.p > 0) || eManutencao(l.d)) continue; const k = v4Chave(l.d, l.u, l.ctx); if (!k || (k[0] === 'T' && k.startsWith('T|>'))) continue; let a = APREND.get(k); if (!a) APREND.set(k, a = new Map()); if (!a.has(l.o)) APREND_N++; a.set(l.o, l.p); }
+}
+// → { p, n, conc, orc } preço mais recente confirmado por outros orçamentos
+function v4Aprendido(d, u, ctx, menosOrc){
+  const a = APREND.get(v4Chave(d, u, ctx)); if (!a) return null;
+  const base = String(menosOrc || '').replace(/\.\d+$/, '');
+  const l = [...a].filter(([o]) => o.replace(/\.\d+$/, '') !== base).sort((x, y) => x[0] < y[0] ? 1 : -1); if (!l.length) return null;
+  const r = l.slice(0, 5), rec = r[0][1]; let best = null;
+  r.forEach(([o, p], i) => { const n = r.filter(([, z]) => v3Dist(z, p) <= 1.12).length, v = n - i * 0.4; if (!best || v > best.v) best = { v, p, o, n }; });
+  return { p: best.p, n: best.n, tot: r.length, conc: best.n / r.length, orc: best.o, rec };
+}
+/* --- contas --- */
+const V4_P = { p9: 0.5, p10: 0.6, p11: 0.7, p12: 0.8, p13: 1 };
+const v4Vaso = e => { const n = [...e.vaso].map(x => V4_P[x] || parseFloat(x)).filter(x => x > 0); return n.length === 1 ? n[0] : null; };
+function v4Planta(d, u, ctx){                                     // vaso pedido que não existe na tabela → a partir dos vizinhos
+  const q = v3Consulta(d, u, ctx); if (!q.bq || q.mod || q.nesp > 1 || !PLANTAS_IDX.has(q.bq.g)) return null;
+  const V = v4Vaso(q.eqp); if (!V || q.eqp.pap.size) return null;
+  const vq = variedade(q.bq), pt = [];
+  for (const j of PLANTAS_IDX.get(q.bq.g)) {
+    const a = precos[j]; if (!ACTIVE_SHEETS.has(a.f) || !mesmaEspecie(q.bq, a._b) || eManutencao(a.d)) continue;
+    const ux = normUnid(a.u); if (ux && normUnid(u) && ux !== normUnid(u)) continue;
+    if (v3Modulo(a.d) || v3Especies(a.d) > 1) continue;
+    const e = v3Esp(String(a.d).replace(/^.*›/, ' '), true), W = v4Vaso(e); if (!W || e.pap.size) continue;
+    const vc = variedade(a._b); if (vq.length !== vc.length || (vq.length && !vq.some(z => vc.includes(z)))) continue;
+    pt.push({ V: W, p: a.p, j, w: eVenda(j) ? 1 : 0 });
+  }
+  if (!pt.length) return null;
+  const vs = pt.some(x => x.w) ? pt.filter(x => x.w) : pt;
+  const g = new Map(); for (const x of vs) { let l = g.get(x.V); if (!l) g.set(x.V, l = []); l.push(x); }
+  const m = [...g].map(([W, l]) => ({ V: W, p: v4Med(l.map(x => x.p)), j: l[0].j })).sort((a, b) => a.V - b.V);
+  const perto = m.filter(x => Math.abs(Math.log(x.V / V)) < 0.25); if (perto.length) { const x = perto.sort((a, b) => Math.abs(Math.log(a.V / V)) - Math.abs(Math.log(b.V / V)))[0]; return { p: x.p, tipo: 'vaso', j: x.j, porque: 'vaso de ' + String(x.V).replace('.', ',') + ' L a ' + v4Fmt(x.p) }; }
+  const inf = m.filter(x => x.V < V).pop(), sup = m.find(x => x.V > V), L = x => String(x.V).replace('.', ',') + ' L a ' + v4Fmt(x.p);
+  if (inf && sup && sup.p > inf.p) { const t = Math.log(V / inf.V) / Math.log(sup.V / inf.V); return { p: v4Arr(inf.p * Math.pow(sup.p / inf.p, t)), tipo: 'entre', j: inf.j, porque: 'entre ' + L(inf) + ' e ' + L(sup) }; }
+  const x = [inf, sup].filter(Boolean).sort((a, b) => Math.abs(Math.log(a.V / V)) - Math.abs(Math.log(b.V / V)))[0];
+  if (!x || Math.abs(Math.log(x.V / V)) > Math.log(2.6)) return null;
+  return { p: v4Arr(x.p * Math.pow(V / x.V, V4_EXP)), tipo: 'escala', j: x.j, porque: 'a partir do vaso de ' + L(x) };
+}
+const V4_EXP = 0.5;
+const V4_MAT = [['casca de pinheiro', /casca de pinh|\bmulch\b|estilha/], ['terra vegetal', /\bterras? (vegeta|viva|fertil|aravel|de plantacao)/], ['composto ou substrato', /\bcomposto (de|vegetal|organico)|\bsubstrato/], ['tout-venant', /tout.?venant|granulometria extensa|\babge\b/], ['brita', /\bbrita/], ['gravilha', /\bgravilha/], ['areia', /\bareia\b/], ['leca', /\bleca\b|argila expandida/]];
+const V4_FORA = /pavimento|lajeta|sistema|sementeira|semear|drenante|lancil|betao|cobertura ajardinada|calcada|decapagem|relvado|especies|grelha|tutor|escava|abertura|impermeab|tubagem|vala|muro|fertiliza|reposicao|remocao|levantamento/;
+function v4Espessura(t){
+  const s = norm(t).replace(/,/g, '.'), v = [];
+  for (const m of s.matchAll(/(\d+(?:\.\d+)?)\s*(cm|mm|m)\b(?!\s*[2²3³\/])/g)) { const x = parseFloat(m[1]) * (m[2] === 'cm' ? 0.01 : m[2] === 'mm' ? 0.001 : 1); if (x >= 0.02 && x <= 1.5 && /espess|camada|altura|profund|esp\b|esp\.|\be ?=/.test(s.slice(Math.max(0, m.index - 45), m.index + m[0].length + 25))) v.push(x); }
+  const u = [...new Set(v)]; return u.length === 1 ? u[0] : null;
+}
+let V4_REF = null;
+function v4Refs(){                                               // €/m³ de cada material, medido na própria tabela
+  if (V4_REF && V4_REF.p === precos) return V4_REF.m;
+  const m = {}; for (const [n] of V4_MAT) m[n] = [];
+  precos.forEach((a, j) => { if (!eVenda(j) || normUnid(a.u) !== 'm3') return; const t = norm(a.d).slice(0, 140), x = V4_MAT.filter(z => z[1].test(t)); if (x.length === 1 && !V4_FORA.test(t)) m[x[0][0]].push(a.p); });
+  const o = {}; for (const n in m) if (m[n].length >= 3) o[n] = v4Med(m[n]);
+  V4_REF = { p: precos, m: o }; return o;
+}
+function v4Material(d, u, ctx){                                    // camada em m² com espessura → € por m³ × espessura
+  if (normUnid(u) !== 'm2') return null;
+  const t = norm(d), i = t.slice(0, 170); if (V4_FORA.test(i)) return null;
+  const x = V4_MAT.filter(z => z[1].test(i)); if (x.length !== 1) return null;
+  const e = v4Espessura(d), r = v4Refs()[x[0][0]]; if (!e || !r) return null;
+  let p = r * e, extra = ''; if (/geotext|tela |manta/.test(t)) { p += 3; extra = ' + 3,00 € de manta'; }
+  return { p: v4Arr(p), tipo: 'camada', porque: x[0][0] + ' a ' + v4Fmt(r) + '/m³ × ' + String(+(e * 100).toFixed(1)).replace('.', ',') + ' cm' + extra };
+}
+
+function v4Caixa(d, u){                                            // «escavação 0,45 m + base 0,15 + 0,15 em tout-venant»
+  if (normUnid(u) !== 'm2') return null;
+  const t = norm(d).replace(/,/g, '.'); if (!/abertura de caixa/.test(t) || !/tout.?venant|granulometria extensa/.test(t)) return null;
+  const e = /(\d(?:\.\d+)?)\s*m de profundidade/.exec(t), c = [...t.matchAll(/camada[^()]{0,30}\((\d(?:\.\d+)?)\s*m\)/g)].map(m => +m[1]);
+  if (!e || !c.length) return null;
+  const esc = v4Med(precos.filter((a, j) => eVenda(j) && normUnid(a.u) === 'm3' && /caixa para|abertura de caixa/.test(norm(a.d).slice(0, 80))).map(a => a.p).concat([12])), b = v4Refs()['tout-venant'] || 35, h = c.reduce((x, y) => x + y, 0), V = x => String(+x.toFixed(2)).replace('.', ',');
+  return { p: v4Arr(+e[1] * esc + h * b), tipo: 'camada', porque: 'escavação ' + V(+e[1]) + ' m × ' + v4Fmt(esc) + ' + tout-venant ' + V(h) + ' m × ' + v4Fmt(b) };
+}
+function v4Gota(d, u, ctx){                                        // gota-a-gota por m²: metros de tubo por m² × preço do tubo
+  if (normUnid(u) !== 'm2') return null;
+  const t = norm(v3SoLugar(d) ? ctx : d).replace(/,/g, '.'); if (!/gota|gotej/.test(t) || /programador|eletrov|electrov|contador|controlador|sementeira|plantacao de|casca|mulch/.test(t)) return null;
+  const m = /(\d{2,3})\s*(?:em|x)\s*(\d{2,3})\s*cm/.exec(t) || /(?:afastad|espacad|entre linhas)[a-z ]*?(?:de |a )?(\d{2,3})\s*cm/.exec(t); if (!m) return null;
+  const cm = +(m[2] || m[1]); if (cm < 20 || cm > 100) return null;
+  const tubo = precos.filter((a, j) => eVenda(j) && normUnid(a.u) === 'ml' && /gota|gotej/.test(norm(a.d).slice(0, 110)) && a.p < 6).map(a => a.p); if (tubo.length < 3) return null;
+  const r = v4Med(tubo), n = 100 / cm; return { p: v4Arr(n * r), tipo: 'camada', porque: 'linhas a ' + cm + ' cm = ' + String(+n.toFixed(1)).replace('.', ',') + ' m de tubo/m² × ' + v4Fmt(r) + ' (só o tubo)' };
+}
+// preço de m³ posto numa linha de m²
+function v4ErroM3(d, u, p){
+  if (normUnid(u) !== 'm2' || !(p >= 25)) return '';
+  const t = norm(d), i = t.slice(0, 170); if (V4_FORA.test(i) || /\bfloreiras? em|chapa/.test(i)) return '';
+  const x = V4_MAT.slice(0, 5).filter(z => z[1].test(i)); if (x.length !== 1) return '';
+  const r = v4Refs()[x[0][0]], e = v4Espessura(d); if (!r) return '';
+  if (e ? (p > 3.5 * r * e && p >= 0.55 * r) : Math.abs(p - r) < 0.01) return x[0][0] + ' a ' + v4Fmt(p) + '/m² parece o preço do m³' + (e ? ': com ' + String(+(e * 100).toFixed(1)).replace('.', ',') + ' cm seriam cerca de ' + v4Fmt(v4Arr(r * e)) + ' de material' : '');
+  return '';
+}
+const V4_WT = [0.037, 0.97, 0.036, 0.207, 0.334, -0.625, -0.289], V4_WA = [-0.361, 0.435, 0.067, -0.326, 0.831, 0.747, 0.585, -0.22];
+const v4Lg = p => Math.log((p + 1e-4) / (1 - p + 1e-4));
+const v4Sc = (w, x) => v3Sig(w.reduce((s, v, i) => s + v * x[i], 0));
+const v4Corta = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+// nome curto do artigo da tabela; «Floreira F3a» sozinho não diz nada, leva o título
+const v4Nome = d => { const p = String(d).replace(/\s+/g, ' ').split('›').map(x => x.trim()).filter(Boolean), f = p.pop() || ''; return f.length < 45 && p.length ? v4Corta(p.pop(), 55) + ' › ' + f : v4Corta(f, 90); };
+// a decisão completa de uma linha → { p, score, tipo, j, u, c, porque, avisos, outros:[{p,txt,j}], cotar } ou null (manutenção)
+function v4Decidir(linhas, i, orc){
+  const l = linhas[i], d = l.descricao || '', u = l.unidade || '', ctx = contextoLinha(linhas, i), art = artigoDaLinha(linhas, i);
+  if (eManutencao(art)) return null;
+  const t = v3Decidir(d, u, ctx), a = v4Aprendido(d, u, ctx, orc), pt = t ? precos[t.j].p : 0;
+  const x = v4Gota(d, u, ctx) || v4Caixa(art, u) || v4Material(art, u, ctx) || v4Planta(d, u, ctx);
+  let st = 0, sa = 0;
+  if (t) { const f = a ? v3Dist(pt, a.p) : 0, ag = a ? (f <= 1.12 ? 1 : f <= 1.25 ? 0.5 : 0) : 0; st = v4Sc(V4_WT, [1, v4Lg(t.score), a ? 1 : 0, ag, a ? ag * Math.min(3, a.n) : 0, a && !ag ? Math.min(3, a.n) : 0, a && !ag ? a.conc : 0]); }
+  if (a) { const ag = t && v3Dist(pt, a.p) <= 1.12 ? 1 : 0; sa = v4Sc(V4_WA, [1, Math.min(4, a.n), a.conc, t ? 1 : 0, ag, ag ? v4Lg(t.score) : 0, t && !ag ? v4Lg(t.score) : 0, Math.min(4, a.tot - a.n)]); }
+  const T = t && { p: pt, score: st, tipo: 'tabela', j: t.j, u: precos[t.j].u, c: precos[t.j].c, avisos: t.avisos, porque: 'Tabela: «' + v4Nome(precos[t.j].d) + '»' };
+  const A = a && { p: a.p, score: sa, tipo: 'aprendido', avisos: [], porque: 'Usado em ' + (a.n > 1 ? a.n + ' orçamentos, o último ' : '') + a.orc };
+  const C = x && { p: x.p, score: null, tipo: 'calculado', avisos: ['preço calculado, confirma'], porque: 'Calculado: ' + x.porque };
+  for (const z of [T, A]) if (z) { const m = v4ErroM3(art, u, z.p); if (m) { z.score = Math.min(z.score, 0.1); z.avisos = [m, ...z.avisos]; z.m3 = 1; } }
+  const absurdo = T && T.avisos.includes('outro artigo?') && T.score < 0.45;
+  let r = A && (!T || A.score > T.score) ? A : T;
+  const bp = binomio(art), esp = r === T && T && !T.m3 && bp && precos[T.j]._b && mesmaEspecie(bp, precos[T.j]._b);   // mesma espécie: mostra-se, mesmo com pouca certeza
+  const mau = !r || r.score < (esp ? 0.05 : 0.2) || (r === T && absurdo);
+  const tamMau = r === T && T && T.avisos.some(z => /^vaso ≠|sem tamanho na tabela/.test(z)) && T.score < 0.6;
+  if (C && x.tipo !== 'vaso' && (mau || tamMau || (x.tipo === 'camada' && r.score < 0.45))) r = C;
+  else if (mau) r = null;
+  const outros = [], junta = (p, txt, j) => { if (r && p > 0 && v3Dist(p, r.p) > 1.05 && outros.length < 4 && !outros.some(o => v3Dist(o.p, p) <= 1.05)) outros.push({ p, txt, j }); };
+  if (r) { if (T && r !== T && !T.m3 && !absurdo) junta(T.p, T.porque, T.j); if (A && r !== A && !A.m3) junta(A.p, A.porque); if (C && r !== C && x.tipo !== 'vaso') junta(C.p, C.porque); if (t) for (const o of t.outros) if (!v4ErroM3(art, u, precos[o.j].p)) junta(precos[o.j].p, 'Tabela: «' + v4Nome(precos[o.j].d) + '»', o.j); }
+  return r ? { ...r, outros } : { p: 0, score: 0, cotar: true, perto: !!(T && T.score >= 0.1 && !T.m3), porque: '', avisos: [], outros };
+}
+/* --- revisão antes de enviar: só o que tem forte probabilidade de ser engano --- */
+function v4Rever(linhas, orc){
+  v3Preparar(); const out = [], igual = new Map(), vis = new Set();
+  linhas.forEach((l, i) => {
+    if (l.tipo !== 'artigo' || !(l.preco_unitario > 0)) return;
+    const d = l.descricao || '', u = l.unidade || '', p = l.preco_unitario, ctx = contextoLinha(linhas, i), art = artigoDaLinha(linhas, i); if (eManutencao(art)) return;
+    const k = v4Chave(d, u, ctx); if (k) { let g = igual.get(k); if (!g) igual.set(k, g = []); g.push(i); }
+    const m = v4ErroM3(art, u, p); if (m) { out.push({ i, g: 3, txt: m[0].toUpperCase() + m.slice(1), v: (p - v4Refs()[V4_MAT.find(z => z[1].test(norm(art).slice(0, 170)))[0]] * (v4Espessura(art) || 0.07)) * (l.quantidade || 0) }); return; }
+    const q = v3Consulta(d, u, ctx), V = q.bq && !q.mod && q.nesp <= 1 && !q.eqp.pap.size ? v4Vaso(q.eqp) : null;
+    if (V) {                                                      // planta com vaso: o preço é o de outro vaso?
+      const mesmo = [], outro = [], vq = variedade(q.bq);
+      for (const j of PLANTAS_IDX.get(q.bq.g) || []) { const a = precos[j]; if (!mesmaEspecie(q.bq, a._b) || v3Modulo(a.d) || v3Especies(a.d) > 1) continue; const e = v3Esp(String(a.d).replace(/^.*›/, ' '), true), W = v4Vaso(e); if (!W || e.pap.size || variedade(a._b).length !== vq.length) continue; (Math.abs(Math.log(W / V)) < 0.25 ? mesmo : outro).push({ W, p: a.p, v: eVenda(j) }); }
+      const ref = mesmo.length ? v4Med(mesmo.map(z => z.p)) : 0, o = outro.find(z => Math.abs(z.p - p) < 0.011 && (z.W < V) === (p < ref));
+      if (ref && o && v3Dist(p, ref) > 1.6 && !mesmo.some(z => v3Dist(z.p, p) < 1.1)) { out.push({ i, g: 2, txt: v4Fmt(p) + ' é o preço do vaso de ' + String(o.W).replace('.', ',') + ' L; em ' + String(V).replace('.', ',') + ' L a tabela tem ' + v4Fmt(ref), v: (p - ref) * (l.quantidade || 0) }); return; }
+    }
+    const a = v4Aprendido(d, u, ctx, orc);
+    if (a && a.n >= 2 && a.conc >= 0.6 && v3Dist(a.p, p) > 1.8) out.push({ i, g: 1, txt: v4Fmt(p) + ' quando em ' + a.n + ' orçamentos foi ' + v4Fmt(a.p) + ' (último ' + a.orc + ')', v: (p - a.p) * (l.quantidade || 0) });
+  });
+  for (const g of igual.values()) { const ps = [...new Set(g.map(i => Math.round(linhas[i].preco_unitario * 100)))]; if (ps.length > 1) out.push({ i: g[0], g: 1, txt: 'Mesmo artigo com preços diferentes neste orçamento: ' + ps.sort((a, b) => a - b).slice(0, 4).map(x => v4Fmt(x / 100)).join(' / ') + ' (linhas ' + g.slice(0, 5).map(i => linhas[i].num || i + 1).join(', ') + (g.length > 5 ? '…' : '') + ')', v: 0 }); }
+  // soluções alternativas somadas no mesmo total
+  const alt = new Map(); let cur = null, soma = 0; const fim = () => { if (cur) alt.set(cur.k, { i: cur.i, s: (alt.get(cur.k) || { s: 0 }).s + soma }); soma = 0; };
+  linhas.forEach((l, i) => { if (l.tipo !== 'artigo') { const m = /^\W*(solucao|opcao|alternativa|hipotese)\s+([a-d]|[1-4])\b/.exec(norm(l.descricao)); if (m) { fim(); cur = { k: m[1] + ' ' + m[2], i }; } else if (cur && /^nota\b.*alternativ/.test(norm(l.descricao))) { fim(); cur = null; } } else if (cur) soma += (l.quantidade || 0) * (l.preco_unitario || 0); }); fim();
+  const av = [...alt].filter(([, z]) => z.s > 0); if (av.length > 1 && new Set(av.map(([k]) => k.split(' ')[0])).size === 1) out.push({ i: av[1][1].i, g: 3, txt: 'Alternativas somadas no mesmo total: ' + av.map(([k, z]) => k[0].toUpperCase() + k.slice(1, -1) + k.slice(-1).toUpperCase() + ' (' + v4Fmt(z.s) + ')').join(' e '), v: Math.min(...av.map(([, z]) => z.s)) });
+  return out.sort((a, b) => b.g - a.g || Math.abs(b.v) - Math.abs(a.v));
+}
+
 function pmRecalcular(){
   clearTimeout(pmTimer);
   pmTimer = setTimeout(() => {
@@ -4260,7 +4450,7 @@ function aplicarMatch(j){
   if (!a || !l) return;
   l.preco_unitario = a.p;
   if (!l.unidade) l.unidade = a.u || '';
-  l.codigo = a.c || null;
+  l.codigo = a.c || null; delete l._auto; v4Limpa(l); l._porque = 'Tabela: «' + v4Nome(a.d) + '»';
   const nprop = propagarPreco(l);
   marcarSujo();
   renderLinhas();
@@ -4280,47 +4470,98 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('painel
    O resto (com match <90% ou sem match) vai ao assistente manual.
    ============================================================ */
 const LIMIAR_AUTO = 0.60;   // a nota é a probabilidade de o preço estar certo (±25%); ≥60% acerta 77% das vezes, em média
-function autoPreencher(){
+async function autoPreencher(){
   if (!atual) return;
   if (!precos.length) { toast('A tabela de preços ainda não carregou — vê o estado no topo.', 'erro'); return; }
+  const este = atual; toast('A orçamentar…'); await v4Carregar(); if (atual !== este) return;
   prepararIndice();
-  let nAuto = 0, nRever = 0, nSem = 0, nManut = 0;
-  atual.linhas.forEach((l, i) => {
-    if (l.tipo !== 'artigo' || (l.preco_unitario > 0) || !(l.descricao || '').trim()) return;
-    if (manutLinha(atual.linhas, i)) { nManut++; return; }    // manutenção: caso a caso, nunca automático
-    const m = melhorMatchAuto(l.descricao, l.unidade, contextoLinha(atual.linhas, i));
-    if (!m) { if (searchPrecos(l.descricao, 1).length) nRever++; else nSem++; return; }
-    const { score, j } = m;
-    if (score >= LIMIAR_AUTO) {
-      const a = precos[j];
-      l.preco_unitario = a.p;
-      if (!l.unidade) l.unidade = a.u || '';
-      l.codigo = a.c || null;
-      l._auto = Math.round(score * 100);
-      propagarPreco(l);
-      nAuto++;
-    } else { nRever++; }
-  });
+  let nAuto = 0, nSug = 0, nCotar = 0, nManut = 0; const orc = v4Orc();
+  for (let i = 0; i < atual.linhas.length; i++) {
+    const l = atual.linhas[i];
+    if (l.tipo !== 'artigo' || (l.preco_unitario > 0) || !(l.descricao || '').trim()) continue;
+    const r = v4Decidir(atual.linhas, i, orc); v4Limpa(l);
+    if (!r) { nManut++; continue; }                            // manutenção: caso a caso, nunca automático
+    if (r.cotar) { l._cotar = r.perto ? 'perto' : 'nao'; nCotar++; }
+    else if (r.tipo !== 'calculado' && r.score >= LIMIAR_AUTO) { v4Aplicar(l, r, true); nAuto += 1 + propagarPreco(l, true); }
+    else { l._sug = r; nSug++; }
+  }
   if (nAuto) marcarSujo();
   renderLinhas();
-  const restam = nRever + nSem;
-  if (!nAuto && !restam && !nManut) { toast('Todos os artigos já têm preço — nada a fazer.'); return; }
-  toast('⚡ ' + nAuto + ' preenchido' + (nAuto !== 1 ? 's' : '') + ' automaticamente (≥60% de confiança)' +
-    (restam ? ' · ' + restam + ' por rever' : '') +
-    (nManut ? ' · ' + nManut + ' de manutenção ' + (nManut !== 1 ? 'ficaram' : 'ficou') + ' para análise caso a caso' : '') + (nAuto ? '. Valida as linhas ⚡.' : '.'));
-  if (nRever > 0 && confirm(nAuto + ' artigo(s) preenchido(s) automaticamente (≥60% de confiança).\n\n' +
-      nRever + ' artigo(s) têm correspondência mas abaixo de 60% e precisam de ti.\n\nAbrir o assistente manual para os rever agora?'))
-    matchAutomatico();
+  if (!nAuto && !nSug && !nCotar && !nManut) { toast('Todos os artigos já têm preço — nada a fazer.'); return; }
+  toast('⚡ ' + nAuto + ' preenchido' + (nAuto !== 1 ? 's' : '') + (nSug ? ' · ' + nSug + ' com sugestão para confirmar' : '') + (nCotar ? ' · ' + nCotar + ' sem preço seguro' : '') + (nManut ? ' · ' + nManut + ' de manutenção, caso a caso' : '') + '.');
 }
 
 /* ============================================================
    Assistente de match automático (cartão a cartão)
    ============================================================ */
+/* --- histórico de preços: lido uma vez por sessão, quando se abre um orçamento --- */
+let APREND_P = null;
+function v4Carregar(){
+  if (APREND_P) return APREND_P;
+  return APREND_P = (async () => {
+    for (let k = 0; k < 120 && !precos.length; k++) await new Promise(r => setTimeout(r, 500));
+    if (!precos.length) throw new Error('sem tabela');
+    const TAM = 1000, tudo = [], pag = n => db(NOVO, 'orcamentos_v2_linhas?select=orcamento_id,ordem,tipo,descricao,unidade,preco_unitario,auto_pct&order=orcamento_id.asc,ordem.asc,id.asc&limit=' + TAM + '&offset=' + n * TAM);
+    for (let n = 0, fim = false; !fim && n < 200; n += 4) for (const p of await Promise.all([n, n + 1, n + 2, n + 3].map(pag))) { tudo.push(...(p || [])); if (!p || p.length < TAM) fim = true; }
+    const por = new Map(); for (const l of tudo) { if (/teste/i.test(l.orcamento_id)) continue; let a = por.get(l.orcamento_id); if (!a) por.set(l.orcamento_id, a = []); a.push(l); }
+    const h = []; for (const [o, ls] of por) ls.forEach((l, i) => { if (l.tipo === 'artigo' && +l.preco_unitario > 0 && l.auto_pct == null) h.push({ o, d: l.descricao, u: l.unidade, p: +l.preco_unitario, ctx: contextoLinha(ls, i) }); });
+    v4Aprender(h);
+  })().catch(e => { console.warn('histórico de preços:', e.message); APREND_P = null; });
+}
+const v4Orc = () => (atual && atual.header && (atual.header.id || ($('hId') || {}).value)) || '';
+const v4Limpa = l => { delete l._porque; delete l._sug; delete l._cotar; };
+function lnPorque(l, i){
+  if (l.preco_unitario > 0) return l._porque ? '<div class="ln-pq" title="' + esc(l._porque) + '">' + esc(l._porque) + '</div>' : '';
+  if (l._sug) return '<div class="ln-pq sug" title="' + esc(l._sug.porque + (l._sug.avisos.length ? ' · ⚠ ' + l._sug.avisos.join(' · ') : '')) + '"><button class="btn ghost mini" onclick="v4Usar(' + i + ')">Usar ' + fmtEur(l._sug.p) + '</button> ' + (l._sug.score != null ? Math.round(l._sug.score * 100) + '% · ' : '') + esc(l._sug.porque) + (l._sug.avisos.length ? ' · ⚠ ' + esc(l._sug.avisos[0]) : '') + '</div>' + (l._sug.outros.length ? '<div class="ln-pq sug">ou ' + l._sug.outros.slice(0, 3).map((o, k) => '<button class="btn ghost mini" title="' + esc(o.txt) + '" onclick="v4Usar(' + i + ',' + k + ')">' + fmtEur(o.p) + '</button>').join(' ') + '</div>' : '');
+  return l._cotar ? '<div class="ln-pq cotar">' + (l._cotar === 'perto' ? 'Sem preço seguro. <button class="btn ghost mini" onclick="abrirMatching(' + i + ')">Ver parecidos</button> ou cotar' : 'Sem preço na tabela: cotar') + '</div>' : '';
+}
+function v4Aplicar(l, r, auto){
+  l.preco_unitario = r.p; if (!l.unidade) l.unidade = r.u || ''; l.codigo = r.c || null; v4Limpa(l); l._porque = r.porque;
+  if (auto) l._auto = Math.round(r.score * 100); else delete l._auto;
+}
+function v4Usar(i, k){
+  const l = atual && atual.linhas[i]; if (!l || !l._sug) return;
+  const o = k == null ? null : l._sug.outros[k], a = o && o.j != null ? precos[o.j] : {};
+  v4Aplicar(l, o ? { p: o.p, porque: o.txt, u: a.u, c: a.c } : l._sug, false); const n = propagarPreco(l, true); marcarSujo(); renderLinhas();
+  if (n) toast('Preço aplicado também a ' + n + (n > 1 ? ' linhas iguais.' : ' linha igual.'));
+}
+/* --- revisão antes de exportar ou enviar --- */
+let REV = null;
+function v4AvisosHtml(av, linhas, ir){
+  return av.map(a => { const l = linhas[a.i]; return '<div class="rev-item g' + a.g + '"' + (ir ? ' role="button" tabindex="0" onclick="revIr(' + a.i + ')" onkeydown="if(event.key===\'Enter\')revIr(' + a.i + ')"' : '') + '><div class="rev-d">' + (l.num || l.capitulo ? '<b>' + esc(l.num || l.capitulo) + '</b> ' : '') + esc(v4Corta(l.tipo === 'artigo' && artigoDaLinha(linhas, a.i) !== l.descricao ? artigoDaLinha(linhas, a.i) + ' › ' + l.descricao : l.descricao, 130)) + '</div><div>' + esc(a.txt) + '</div>' + (Math.abs(a.v) >= 1 ? '<div class="rev-v">Diferença: cerca de ' + fmtEur(Math.abs(Math.round(a.v))) + (a.v > 0 ? ' a mais' : ' a menos') + '</div>' : '') + '</div>'; }).join('');
+}
+async function revAbrir(seguir){
+  if (!atual) return true;
+  if (!precos.length) { toast('A tabela de preços ainda não carregou, por isso não consegui rever.', 'erro'); return true; }
+  await v4Carregar(); numerarLinhas();
+  const av = v4Rever(atual.linhas, v4Orc()), sem = atual.linhas.filter(l => l.tipo === 'artigo' && !(l.preco_unitario > 0) && (l.descricao || '').trim()).length, porV = atual.linhas.filter(l => l._auto).length;
+  if (seguir && !av.length) return true;
+  if (!seguir && !av.length) { toast('Nada de estranho nos preços' + (sem ? '. Faltam ' + sem + ' sem preço' : '') + (porV ? '. ' + porV + ' linhas ⚡ por validar' : '') + '.'); return true; }
+  return new Promise(ok => {
+    REV = ok;
+    $('revCorpo').innerHTML = '<div style="margin-bottom:10px">' + av.length + (av.length > 1 ? ' linhas parecem' : ' linha parece') + ' ter engano. Clica para ir à linha.' + (sem ? ' Há ainda ' + sem + ' sem preço.' : '') + (porV ? ' ' + porV + ' linhas ⚡ por validar.' : '') + '</div>' + v4AvisosHtml(av, atual.linhas, true);
+    $('revAcoes').innerHTML = '<button class="btn ghost" onclick="revFechar(false)">Fechar e corrigir</button>' + (seguir ? '<button class="btn primario" onclick="revFechar(true)">' + esc(seguir) + '</button>' : '');
+    $('revOverlay').classList.add('aberto');
+  });
+}
+function revFechar(v){ $('revOverlay').classList.remove('aberto'); const f = REV; REV = null; if (f) f(v); }
+function revIr(i){ revFechar(false); const inp = document.querySelector('#linhasCorpo input[data-i="' + i + '"]'); if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus(); } }
+async function envioAvisos(codigo){                                // no ecrã de envio por email
+  try {
+    const ls = await db(NOVO, 'orcamentos_v2_linhas?orcamento_id=eq.' + encodeURIComponent(codigo) + '&select=ordem,tipo,capitulo,descricao,unidade,quantidade,preco_unitario&order=ordem.asc') || [];
+    if (!ls.length || !precos.length) return; await v4Carregar();
+    const lin = ls.map(l => ({ ...l, num: l.capitulo, quantidade: +l.quantidade || 0, preco_unitario: +l.preco_unitario || 0 })), av = v4Rever(lin, codigo);
+    if (!av.length || !ENVIO || ENVIO.codigo !== codigo || $('envioAvisos')) return;
+    $('envioCorpo').insertAdjacentHTML('afterbegin', '<details id="envioAvisos" class="rev-caixa" open><summary><b>⚠ ' + av.length + (av.length > 1 ? ' linhas para rever' : ' linha para rever') + ' antes de enviar</b></summary>' + v4AvisosHtml(av.slice(0, 8), lin, false) + (av.length > 8 ? '<div>e mais ' + (av.length - 8) + '. Abre o orçamento e carrega em «Rever preços».</div>' : '') + '</details>');
+  } catch (e) { console.warn('avisos do envio:', e.message); }
+}
+
 let AM = null;
 
-function matchAutomatico(){
+async function matchAutomatico(){
   if (!atual) return;
   if (!precos.length) { toast('A tabela de preços ainda não carregou — vê o estado no topo.', 'erro'); return; }
+  const este = atual; await v4Carregar(); if (atual !== este) return;
   const fila = []; let nManut = 0;
   atual.linhas.forEach((l, i) => {
     if (l.tipo === 'artigo' && !(l.preco_unitario > 0) && (l.descricao || '').trim()) {
@@ -4363,41 +4604,37 @@ function amProximo(){
   if (atual.linhas[st.fila[st.pos]].preco_unitario > 0) { st.pos++; setTimeout(amProximo, 0); return; }   // já preenchida por ser igual a outra
   const i = st.fila[st.pos];
   const l = atual.linhas[i];
-  const g = melhorMatchAuto(l.descricao || '', l.unidade, contextoLinha(atual.linhas, i));
-  const alt1 = g ? null : candidatosMatch(l.descricao || '', l.unidade, 10, contextoLinha(atual.linhas, i)).find(r => !eManutencao(precos[r.j].d));
-  const top = g ? [g.score, g.j] : (alt1 ? [alt1.score, alt1.j] : null);
-  if (!top || top[0] < st.limiar) { st.sem++; st.pos++; setTimeout(amProximo, 0); return; }
-  st.actual = { i, j: top[1] };
-  const a = precos[top[1]];
-  const pct = Math.round(top[0] * 100);
-  const aviso = g ? (g.avisos.length ? '⚠ ' + esc(g.avisos.join(' · ')) : '') : (!unidCompat(l.unidade, a.u)
-    ? '⚠ Unidade diferente (' + esc(l.unidade || '—') + ' vs ' + esc(a.u || '—') + ') — confirma antes de aplicar'
-    : '⚠ ' + (alt1 && alt1.avisos.length ? esc(alt1.avisos.join(' · ')) : 'Pode não ser o mesmo artigo (material/tipo diferente)') + ' — confirma antes de aplicar');
+  const g = v4Decidir(atual.linhas, i, v4Orc());
+  if (!g || g.cotar) { if (g) { v4Limpa(l); l._cotar = g.perto ? 'perto' : 'nao'; } st.sem++; st.pos++; setTimeout(amProximo, 0); return; }
+  st.actual = { i, r: g };
+  const calc = g.tipo === 'calculado', pct = calc ? 0 : Math.round(g.score * 100);
+  const aviso = g.avisos.length ? '⚠ ' + esc(g.avisos.join(' · ')) : '';
   $('amCorpo').innerHTML =
     '<div class="am-sec">Artigo do orçamento</div>' +
     '<div class="am-cartao">' +
       '<div class="am-desc">' + (l.num ? '<b>' + esc(l.num) + '</b> ' : '') + (v3SoLugar(l.descricao) ? '<b>' + esc(artigoDaLinha(atual.linhas, i)) + '</b> › ' : '') + esc(l.descricao) + '</div>' +
       '<div class="am-meta">' + (l.unidade ? '<span>Un: <b>' + esc(l.unidade) + '</b></span>' : '') + (l.quantidade ? '<span>Quant: <b>' + l.quantidade + '</b></span>' : '') + '</div>' +
     '</div>' +
-    '<div class="am-sec">Melhor correspondência na tabela</div>' +
+    '<div class="am-sec">' + (calc ? 'Preço calculado' : g.tipo === 'aprendido' ? 'Preço de orçamentos anteriores' : 'Melhor correspondência na tabela') + '</div>' +
     '<div class="am-cartao match">' +
-      '<div class="am-linha-match"><div class="am-desc">' + esc(a.d) + '</div>' +
-      '<span class="am-pct ' + (g && pct >= 60 ? 'alto' : 'medio') + '">' + pct + '%</span></div>' +
-      '<div class="am-meta"><span>' + esc(a.u || '—') + (a.c ? ' · ' + esc(a.c) : '') + '</span><span><b>' + fmtEur(a.p) + '</b></span></div>' +
+      '<div class="am-linha-match"><div class="am-desc">' + esc(g.tipo === 'tabela' ? precos[g.j].d : g.porque) + '</div>' +
+      '<span class="am-pct ' + (pct >= 60 ? 'alto' : 'medio') + '">' + (calc ? 'conta' : pct + '%') + '</span></div>' +
+      '<div class="am-meta"><span>' + esc(g.u || l.unidade || '—') + (g.c ? ' · ' + esc(g.c) : '') + '</span><span><b>' + fmtEur(g.p) + '</b></span></div>' +
       (aviso ? '<div style="margin-top:6px;font-size:12px;color:#a33;font-weight:600">' + aviso + '</div>' : '') +
     '</div>' +
-    (g && g.outros.length ? '<div class="am-sec">Outros preços na tabela (clica para aplicar)</div>' + g.outros.map(o => '<div class="am-cartao" style="cursor:pointer;padding:8px 12px;margin-top:4px" onclick="AM.actual.j=' + o.j + ';amAplicar()"><div class="am-linha-match"><div class="am-desc" style="font-size:12px">' + esc(String(precos[o.j].d).slice(0, 160)) + '</div><b style="white-space:nowrap">' + fmtEur(precos[o.j].p) + '</b></div></div>').join('') : '') +
+    (g.outros.length ? '<div class="am-sec">Outros preços (clica para aplicar)</div>' + g.outros.map((o, k) => '<div class="am-cartao" style="cursor:pointer;padding:8px 12px;margin-top:4px" onclick="amOutro(' + k + ')"><div class="am-linha-match"><div class="am-desc" style="font-size:12px">' + esc(o.txt) + '</div><b style="white-space:nowrap">' + fmtEur(o.p) + '</b></div></div>').join('') : '') +
     '<div class="am-teclas">Atalhos: <b>Y/Enter</b> aplicar · <b>N</b> saltar · <b>Esc</b> parar</div>';
 }
 
 function amAplicar(){
   const st = AM; if (!st || !st.actual) return;
   const l = atual.linhas[st.actual.i];
-  const a = precos[st.actual.j];
-  if (l && a) { l.preco_unitario = a.p; if (!l.unidade) l.unidade = a.u || ''; l.codigo = a.c || null; st.aplicados += propagarPreco(l, true); marcarSujo(); }
+  if (l) { v4Aplicar(l, st.actual.r, false); st.aplicados += propagarPreco(l, true); marcarSujo(); }
   st.aplicados++; st.actual = null; st.pos++;
   amProximo();
 }
+
+function amOutro(k){ const st = AM; if (!st || !st.actual) return; const o = st.actual.r.outros[k], a = o.j != null ? precos[o.j] : {}; st.actual.r = { p: o.p, porque: o.txt, u: a.u, c: a.c }; amAplicar(); }
 
 function amSaltar(){
   const st = AM; if (!st) return;
@@ -4874,6 +5111,7 @@ async function guardarOrcamento(silencioso){
         quantidade: l.tipo === 'artigo' ? (l.quantidade || 0) : 0,
         preco_unitario: l.tipo === 'artigo' ? (l.preco_unitario || 0) : 0,
         sp_row: (l.tipo === 'artigo' && l._row) ? l._row : null,
+        notas: (l.tipo === 'artigo' && l.preco_unitario > 0 && l._porque) ? l._porque : null,   // de onde veio o preço
         auto_pct: (l.tipo === 'artigo' && l._auto) ? l._auto : null   // ⚡ por validar (sai quando se edita a linha)
       }));
       await db(NOVO, 'orcamentos_v2_linhas', { method: 'POST', headers: { 'Prefer': 'return=minimal' }, body: JSON.stringify(linhas) });
@@ -4898,6 +5136,7 @@ async function guardarOrcamento(silencioso){
    ============================================================ */
 async function exportarExcel(){
   if (!atual) return;
+  if (!await revAbrir('Exportar na mesma')) return;
   const ge = await gerarExcelBuffer();
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([ge.buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
@@ -5273,7 +5512,8 @@ function propagarPreco(origem, soVazias){
       if (l.preco_unitario > 0 && (soVazias || (!l._auto && v3SoLugar(l.descricao)))) continue;
       l.preco_unitario = origem.preco_unitario;
       if (origem.codigo && !l.codigo) l.codigo = origem.codigo;
-      if (origem._auto) l._auto = origem._auto;
+      if (origem._auto) l._auto = origem._auto; else delete l._auto;
+      v4Limpa(l); if (origem._porque) l._porque = origem._porque;
       n++;
     }
   }
@@ -6200,7 +6440,7 @@ async function abrirEnvioOrcamento(codigo){
     const d = await r.json();
     if (!d.ok) throw new Error(d.message || ('HTTP ' + r.status));
     if (!ENVIO || ENVIO.codigo !== codigo) return;
-    ENVIO.dados = d; envioRender();
+    ENVIO.dados = d; envioRender(); envioAvisos(codigo);
   } catch (e) {
     $('envioCorpo').innerHTML = '<div style="color:var(--erro);padding:20px">Não consegui preparar o envio: ' + esc(e.message) + '</div>';
     $('envioAcoes').innerHTML = '<button class="btn ghost" onclick="envioFechar()">Fechar</button>';
