@@ -974,7 +974,7 @@ const FN_EMAIL = NOVO.url + '/functions/v1/email-pedido';
 const FN_SPFICH = NOVO.url + '/functions/v1/sp-ficheiros';
 const FN_LEMBNOTIF = NOVO.url + '/functions/v1/lembretes-notificar';
 const FN_TRIAGEM = NOVO.url + '/functions/v1/triagem-emails';
-const BUILD = '2026-12-22c'; // ← actualizar em CADA publicação (data + letra)
+const BUILD = '2026-12-22d'; // ← actualizar em CADA publicação (data + letra)
 
 // Marca a bandeira/categoria do email no Outlook conforme o estado do pedido, via edge function
 // (credenciais de aplicação — não precisa de login MS). Fire-and-forget: nunca bloqueia nem
@@ -3583,8 +3583,9 @@ function abrirMatching(i){
   const l = atual && atual.linhas[i];
   if (!l || l.tipo !== 'artigo') return;
   pmIdx = i;
-  $('pmAlvo').innerHTML = '<b>' + esc(l.num || '') + '</b> ' + esc(l.descricao || '(sem descrição)');
-  $('pmPesquisa').value = l.descricao || '';
+  const artigo = artigoDaLinha(atual.linhas, i);
+  $('pmAlvo').innerHTML = '<b>' + esc(l.num || '') + '</b> ' + (artigo !== (l.descricao || '') ? '<b>' + esc(artigo) + '</b> › ' : '') + esc(l.descricao || '(sem descrição)');
+  $('pmPesquisa').value = artigo;
   $('painelMatch').hidden = false;
   construirChipsFornecedor();
   marcarLinhaAtiva();
@@ -4067,6 +4068,16 @@ function v3Esp(t, planta){
     .replace(/\blts?\.?\s*[=:\-]?\s*(\d{1,3}(?:[.,]\d)?)(?![\d.,]*\s*[\/x])\b/gi, ' V$1L')
     .replace(/\bT\s?(\d{2,3})\s*-\s*(\d{2,3})\b/g, ' alt. $1-$2cm'), planta);
 }
+/* Linha que só diz ONDE («na área de cedência», «Logradouro 2», «Edifício A», «Piso 1»): o artigo é o título
+   acima («Prunus spinosa, Lt 4,5»). Só conta se TODAS as palavras forem de localização. */
+const V3_LUG = new Set('area zona cedencia condominio publico publica privado privada comum logradouro lote bloco edificio piso fase moradia villa vila saguao patio terraco cave tardoz frente lateral norte sul este oeste nascente poente central exterior interior envolvente envolvencia entrada setor sector parcela talhao nucleo corpo quarteirao restante geral total'.split(' ').map(w => v3Raiz(w)));
+const V3_LUGP = new Set('jardim canteiro floreira talude cobertura fachada parque rua praca passeio espaco verde'.split(' ').map(w => v3Raiz(w)));   // só com «em/na/no…» à frente: «Floreira» sozinha é um artigo
+function v3SoLugar(d){
+  const s = norm(d); if (!s || s.length > 70) return false;
+  const p = /^\W*(?:em|na|no|nas|nos|para|ao)\b/.test(s), w = v3Tok(s).filter(x => !/\d/.test(x));
+  if (!w.length) return false;
+  return w.every(x => V3_LUG.has(x) || (p && V3_LUGP.has(x))) || /^(?:lote|bloco|edificio|piso|zona|fase|villa|moradia|logradouro)\s+[a-z0-9]{1,3}$/.test(s);
+}
 let V3 = null;
 function v3Preparar(){
   if (V3 && V3.p === precos) return;
@@ -4094,6 +4105,7 @@ function v3Especies(s){                                       // quantas espéci
 function v3Consulta(d, u, ctx){
   v3Preparar();
   d = String(d || '');
+  if (ctx && v3SoLugar(d)) { d = String(ctx); ctx = ''; }      // o artigo é o título
   let toks = [...new Set(v3Tok(d))]; const fraco = v3Fraco(toks); let texto = d, usouCtx = false;
   const bq = binomio(d);
   if (fraco && !bq && ctx) { texto = d + ' ' + ctx; toks = [...new Set([...v3Tok(ctx), ...toks])]; usouCtx = true; }
@@ -4181,7 +4193,7 @@ function v3Avaliar(d, u, ctx, nV, nF){
 }
 // → { score, j, avisos, outros:[{j,score}] } — score = probabilidade de o preço estar a menos de 25% do que cobrariam
 function v3Decidir(d, u, ctx){
-  if (eManutencao(d)) return null;
+  if (eManutencao(d) || (ctx && v3SoLugar(d) && eManutencao(ctx))) return null;
   const { q, l } = v3Avaliar(d, u, ctx), s = l.filter(r => !r.duro).slice(0, 12);
   if (!s.length) return null;
   const pr = x => precos[x.j].p;
@@ -4200,9 +4212,23 @@ function v3Decidir(d, u, ctx){
 }
 // títulos acima da linha: «Diâmetro de 32 mm» só faz sentido com «Hidrantes, incluindo ligação…»
 function contextoLinha(linhas, i){
-  for (let k = i - 1; k >= 0; k--) if (linhas[k].tipo !== 'artigo' && (linhas[k].descricao || '').trim()) return linhas[k].descricao;
+  for (let k = i - 1; k >= 0; k--) {
+    if (linhas[k].tipo === 'artigo' || !(linhas[k].descricao || '').trim()) continue;
+    if (!v3SoLugar(linhas[k].descricao)) return linhas[k].descricao;
+    // o próprio título é só um local («Zona 1»): o artigo está no título encostado acima ou no capítulo
+    if (k > 0 && linhas[k - 1].tipo !== 'artigo') continue;
+    if (linhas[k].tipo === 'capitulo') return linhas[k].descricao;
+    while (k > 0 && linhas[k].tipo !== 'capitulo') k--;
+    return linhas[k].tipo === 'capitulo' ? linhas[k].descricao : '';
+  }
   return '';
 }
+// de que artigo fala a linha: ela própria ou, se só disser o local, o título acima
+function artigoDaLinha(linhas, i){
+  const d = (linhas[i] || {}).descricao || '';
+  return v3SoLugar(d) ? (contextoLinha(linhas, i) || d) : d;
+}
+const manutLinha = (linhas, i) => eManutencao(artigoDaLinha(linhas, i));
 // mesma interface de antes, para o painel, o ⚡ e o assistente
 function candidatosMatch(descricao, unidade, topN, ctx){ return v3Avaliar(descricao, unidade, ctx, 40, 40).l.slice(0, topN); }
 function melhorMatchAuto(descricao, unidade, ctx){ return v3Decidir(descricao, unidade, ctx); }
@@ -4261,7 +4287,7 @@ function autoPreencher(){
   let nAuto = 0, nRever = 0, nSem = 0, nManut = 0;
   atual.linhas.forEach((l, i) => {
     if (l.tipo !== 'artigo' || (l.preco_unitario > 0) || !(l.descricao || '').trim()) return;
-    if (eManutencao(l.descricao)) { nManut++; return; }    // manutenção: caso a caso, nunca automático
+    if (manutLinha(atual.linhas, i)) { nManut++; return; }    // manutenção: caso a caso, nunca automático
     const m = melhorMatchAuto(l.descricao, l.unidade, contextoLinha(atual.linhas, i));
     if (!m) { if (searchPrecos(l.descricao, 1).length) nRever++; else nSem++; return; }
     const { score, j } = m;
@@ -4298,7 +4324,7 @@ function matchAutomatico(){
   const fila = []; let nManut = 0;
   atual.linhas.forEach((l, i) => {
     if (l.tipo === 'artigo' && !(l.preco_unitario > 0) && (l.descricao || '').trim()) {
-      if (eManutencao(l.descricao)) nManut++;           // manutenção: caso a caso, fora do assistente
+      if (manutLinha(atual.linhas, i)) nManut++;           // manutenção: caso a caso, fora do assistente
       else fila.push(i);
     }
   });
@@ -4334,6 +4360,7 @@ function amProximo(){
   $('amSaltados').textContent = st.saltados;
   $('amSem').textContent = st.sem;
   if (st.pos >= st.fila.length) { amResumo(false); return; }
+  if (atual.linhas[st.fila[st.pos]].preco_unitario > 0) { st.pos++; setTimeout(amProximo, 0); return; }   // já preenchida por ser igual a outra
   const i = st.fila[st.pos];
   const l = atual.linhas[i];
   const g = melhorMatchAuto(l.descricao || '', l.unidade, contextoLinha(atual.linhas, i));
@@ -4349,7 +4376,7 @@ function amProximo(){
   $('amCorpo').innerHTML =
     '<div class="am-sec">Artigo do orçamento</div>' +
     '<div class="am-cartao">' +
-      '<div class="am-desc">' + (l.num ? '<b>' + esc(l.num) + '</b> ' : '') + esc(l.descricao) + '</div>' +
+      '<div class="am-desc">' + (l.num ? '<b>' + esc(l.num) + '</b> ' : '') + (v3SoLugar(l.descricao) ? '<b>' + esc(artigoDaLinha(atual.linhas, i)) + '</b> › ' : '') + esc(l.descricao) + '</div>' +
       '<div class="am-meta">' + (l.unidade ? '<span>Un: <b>' + esc(l.unidade) + '</b></span>' : '') + (l.quantidade ? '<span>Quant: <b>' + l.quantidade + '</b></span>' : '') + '</div>' +
     '</div>' +
     '<div class="am-sec">Melhor correspondência na tabela</div>' +
@@ -4367,7 +4394,7 @@ function amAplicar(){
   const st = AM; if (!st || !st.actual) return;
   const l = atual.linhas[st.actual.i];
   const a = precos[st.actual.j];
-  if (l && a) { l.preco_unitario = a.p; if (!l.unidade) l.unidade = a.u || ''; l.codigo = a.c || null; marcarSujo(); }
+  if (l && a) { l.preco_unitario = a.p; if (!l.unidade) l.unidade = a.u || ''; l.codigo = a.c || null; st.aplicados += propagarPreco(l, true); marcarSujo(); }
   st.aplicados++; st.actual = null; st.pos++;
   amProximo();
 }
@@ -5226,13 +5253,24 @@ function cmConfirmar(){
    de preço a artigos iguais. Chave de igualdade: descrição+unidade normalizadas.
    ============================================================ */
 let MULTI = null;
-const chaveArtigo = l => norm(l.descricao || '') + '|' + norm(l.unidade || '');
-function propagarPreco(origem){
+// linhas que dependem do título («na área de cedência», «Diâmetro de 32 mm») só são iguais dentro do mesmo título
+function chaveArtigo(l, linhas, i){
+  const d = l.descricao || '', u = '|' + norm(l.unidade || '');
+  linhas = linhas || (atual && atual.linhas) || []; if (i == null) i = linhas.indexOf(l);
+  if (i >= 0) {
+    if (v3SoLugar(d)) return norm(artigoDaLinha(linhas, i)) + u;
+    const tk = v3Tok(d); if (V3 ? (v3Fraco(tk) && !binomio(d)) : !v3Ident(tk).length) return norm(contextoLinha(linhas, i)) + '›' + norm(d) + u;
+  }
+  return norm(d) + u;
+}
+function propagarPreco(origem, soVazias){
   if (!atual || !origem || origem.tipo !== 'artigo') return 0;
   const k = chaveArtigo(origem); let n = 0;
-  for (const l of atual.linhas){
+  for (let i = 0; i < atual.linhas.length; i++){
+    const l = atual.linhas[i];
     if (l === origem || l.tipo !== 'artigo') continue;
-    if (chaveArtigo(l) === k && l.preco_unitario !== origem.preco_unitario){
+    if (chaveArtigo(l, atual.linhas, i) === k && l.preco_unitario !== origem.preco_unitario){
+      if (l.preco_unitario > 0 && (soVazias || (!l._auto && v3SoLugar(l.descricao)))) continue;
       l.preco_unitario = origem.preco_unitario;
       if (origem.codigo && !l.codigo) l.codigo = origem.codigo;
       if (origem._auto) l._auto = origem._auto;
@@ -5242,7 +5280,7 @@ function propagarPreco(origem){
   return n;
 }
 function contarRepetidos(){
-  const m = {}; for (const l of atual.linhas){ if (l.tipo !== 'artigo') continue; const k = chaveArtigo(l); m[k] = (m[k] || 0) + 1; }
+  const m = {}; for (let i = 0; i < atual.linhas.length; i++){ const l = atual.linhas[i]; if (l.tipo !== 'artigo') continue; const k = chaveArtigo(l, atual.linhas, i); m[k] = (m[k] || 0) + 1; }
   let rep = 0; for (const k in m) if (m[k] > 1) rep += m[k];
   return rep;
 }
