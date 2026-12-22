@@ -555,7 +555,7 @@ th .si{opacity:.45;font-size:10px}
         <button class="btn ghost mini" onclick="adicionarLinha('subcapitulo')">+ Subcapítulo</button>
         <button class="btn ghost mini" onclick="adicionarLinha('artigo')">+ Linha manual</button>
         <span class="sep"></span>
-        <button class="btn primario mini" onclick="autoPreencher()" title="Preenche automaticamente os artigos sem preço cujo melhor match é ≥90%, com a mesma unidade e o mesmo tipo de artigo (não basta o texto genérico ser parecido). Marca-os com ⚡ para validares.">⚡ Auto ≥90%</button>
+        <button class="btn primario mini" onclick="autoPreencher()" title="Preenche os artigos sem preço em que o preço da tabela tem pelo menos 60% de probabilidade de estar certo (calibrado com os orçamentos enviados). Confirma sempre as linhas ⚡.">⚡ Auto ≥90%</button>
         <button class="btn ghost mini" onclick="matchAutomatico()" title="Percorrer os artigos sem preço e sugerir correspondências da tabela, uma a uma">⚡ Match manual</button>
         <button class="btn ghost mini" onclick="document.getElementById('importFile').click()" title="Importar um ou vários mapas de quantidades do computador (frações/pisos da mesma obra — o preço de artigos iguais propaga-se)">⬆ Importar do computador</button>
         <button class="btn ghost mini" onclick="spAbrir()" title="Abrir mapa de quantidades a partir do SharePoint">☁ Importar do SharePoint</button>
@@ -974,7 +974,7 @@ const FN_EMAIL = NOVO.url + '/functions/v1/email-pedido';
 const FN_SPFICH = NOVO.url + '/functions/v1/sp-ficheiros';
 const FN_LEMBNOTIF = NOVO.url + '/functions/v1/lembretes-notificar';
 const FN_TRIAGEM = NOVO.url + '/functions/v1/triagem-emails';
-const BUILD = '2026-12-22a'; // ← actualizar em CADA publicação (data + letra)
+const BUILD = '2026-12-22c'; // ← actualizar em CADA publicação (data + letra)
 
 // Marca a bandeira/categoria do email no Outlook conforme o estado do pedido, via edge function
 // (credenciais de aplicação — não precisa de login MS). Fire-and-forget: nunca bloqueia nem
@@ -3876,7 +3876,7 @@ function prepararPlantas(){
   if (GENEROS || !precos.length) return;
   const cont = {};
   for (const a of precos) {
-    if (!FOLHAS_PLANTAS.test(a.f || '')) continue;
+    if (!FOLHAS_PLANTAS.test(a.f || '') || /venda/i.test(a.f || '')) continue;   // «Preços de Venda Plantas» também tem serviços («Vala drenante…», «Camada…»): não ensina géneros
     const m = /^[a-z]{4,}/.exec(norm(a.d));
     if (m && !SEM_GENERO.has(m[0]) && !STOP_PT.has(m[0])) cont[m[0]] = (cont[m[0]] || 0) + 1;
   }
@@ -3978,7 +3978,7 @@ function palavrasDe(j){
 const UNID_TOK = new Set(['bar', 'atm', 'pol', 'polegada', 'mm', 'cm', 'kg', 'lt', 'litro', 'diametro', 'equivalente', 'similar']);
 
 // candidatos ordenados pela nota final → [{ score, j, avisos, duro }]
-function candidatosMatch(descricao, unidade, topN){
+function candidatosMatchV2(descricao, unidade, topN){   // motor anterior, só para comparação
   prepararIndice(); prepararPlantas();
   if (!IDF) return [];
   const qk = kwSP(descricao);
@@ -4014,9 +4014,9 @@ function candidatosMatch(descricao, unidade, topN){
 // Prefere a folha «Preços de Venda» (as outras são tabelas de fornecedor = preço de custo) sempre que
 // lá houver um candidato ≥90%; entre candidatos empatados fica com o preço mais comum (ou a mediana).
 const eVenda = j => /venda/i.test(precos[j].f || '');
-function melhorMatchAuto(descricao, unidade){
+function melhorMatchAutoV2(descricao, unidade){
   if (eManutencao(descricao)) return null;
-  const ok = candidatosMatch(descricao, unidade, 40).filter(r => !r.duro);
+  const ok = candidatosMatchV2(descricao, unidade, 40).filter(r => !r.duro);
   if (!ok.length) return null;
   const pvOk = ok.filter(r => eVenda(r.j) && r.score >= LIMIAR_AUTO);
   const lista = pvOk.length ? pvOk : ok;
@@ -4040,17 +4040,184 @@ function melhorMatchAuto(descricao, unidade){
   return { score: topo[0].score, j: topo[0].j };
 }
 
+/* ============================================================
+   MATCH v3 — a nota é a probabilidade de o PREÇO estar certo, calibrada nos orçamentos enviados
+   ============================================================ */
+const V3_GEN = new Set('diametro altura largura espessura comprimento profundidade camada zona area porte medio media grande pequeno pequena tipo modelo metro logradouro piso idem restante bloco lote edificio exterior interior equivalente material trabalho acessorio necessario todo dimensao litro unidade artigo fase numero diverso outro geral total referencia ref modo execucao colocacao aplicacao fornecimento instalacao montagem plantacao arvore arbusto herbacea especie'.split(' ').map(w => v3Raiz(w)));
+const V3_ABR = { diam: 'diametro', alt: 'altura', esp: 'espessura', larg: 'largura', comp: 'comprimento', prof: 'profundidade', electrov: 'eletrovalvula', valv: 'valvula', trit: 'triturado', forn: 'fornecimento', inst: 'instalacao', inc: 'incluindo', incl: 'incluindo', colet: 'coletor', braç: 'bracadeira', brac: 'bracadeira' };
+function v3Raiz(w){
+  w = w.replace(/ct/g, 't').replace(/cc/g, 'c').replace(/pt(?=[aeiou])/g, 't').replace(/mm(?=[aeiou])/g, 'm');
+  w = stemPT(w);
+  return w.length > 5 ? w.replace(/[aeo]$/, '') : w;
+}
+function v3Tok(s){
+  const out = [];
+  for (let w of norm(s).replace(/(\d)[.,](\d)/g, '$1p$2').replace(/[^a-z0-9]+/g, ' ').split(' ')) {
+    if (!w) continue;
+    if (/\d/.test(w)) { if (w.length >= 2) out.push(w); continue; }
+    w = V3_ABR[w] || w;
+    if (w.length > 2 && !STOP_PT.has(w)) out.push(v3Raiz(w));
+  }
+  return out;
+}
+// tamanhos escritos de outras formas: «Lt 2,5», «V=5L», «C-1L», «V 1 Lts», «T80-100»
+function v3Esp(t, planta){
+  return especsDe(String(t || '')
+    .replace(/\b([vc])\s*[=:.\-]?\s*(\d{1,4}(?:[.,]\d)?)\s*(?=l(?:ts?|itros?)?\b)/gi, ' $1$2')
+    .replace(/\blts?\.?\s*[=:\-]?\s*(\d{1,3}(?:[.,]\d)?)(?![\d.,]*\s*[\/x])\b/gi, ' V$1L')
+    .replace(/\bT\s?(\d{2,3})\s*-\s*(\d{2,3})\b/g, ' alt. $1-$2cm'), planta);
+}
+let V3 = null;
+function v3Preparar(){
+  if (V3 && V3.p === precos) return;
+  prepararIndice(); prepararPlantas();
+  const N = precos.length, tok = new Array(N), df = new Map(), post = new Map();
+  for (let j = 0; j < N; j++) {
+    const t = tok[j] = [...new Set(v3Tok(String(precos[j].d).replace(/›/g, ' ')))];
+    for (const w of t) { df.set(w, (df.get(w) || 0) + 1); let p = post.get(w); if (!p) post.set(w, p = []); p.push(j); }
+  }
+  // o peso de cada palavra mede-se nas folhas de venda (as de fornecedor são 90% plantas e distorcem)
+  const dv = new Map(); let nv = 0;
+  for (let j = 0; j < N; j++) if (eVenda(j)) { nv++; for (const w of tok[j]) dv.set(w, (dv.get(w) || 0) + 1); }
+  const idf = w => Math.log((nv + 1) / ((dv.get(w) || 0) + 1)) + 0.2;
+  V3 = { p: precos, tok, post, idf, max: Math.log(nv + 1), chave: precos.map(a => v3Chave(a.d)), w: new Array(N), esp: new Map() };
+}
+const v3Chave = t => norm(String(t).replace(/^.*›/, ' ')).replace(/[^a-z0-9]+/g, '');
+const v3Pos = i => 0.25 + 0.75 * Math.exp(-i / 10);          // o início da descrição diz o que é; o fim é caderno de encargos
+function v3Pesos(toks){ const m = new Map(); toks.forEach((w, i) => { if (!m.has(w)) m.set(w, V3.idf(w) * v3Pos(i)); }); return m; }
+function v3Ident(toks){ return toks.filter(w => !/\d/.test(w) && !V3_GEN.has(w)); }
+function v3Fraco(toks){ const id = v3Ident(toks); return id.length === 0 || (id.length === 1 && V3.idf(id[0]) < 5); }
+const v3Modulo = s => /\bmodulos?\b|\bmistura\b|\bcompost[oa]s? por\b|\bmacico\b|\bespecies\b.*\bseguintes\b/.test(norm(s));
+function v3Especies(s){                                       // quantas espécies diferentes aparecem (géneros conhecidos)
+  const g = new Set(); for (const w of palavrasPlanta(s)) if (GENEROS.has(w)) g.add(w); return g.size;
+}
+function v3Consulta(d, u, ctx){
+  v3Preparar();
+  d = String(d || '');
+  let toks = [...new Set(v3Tok(d))]; const fraco = v3Fraco(toks); let texto = d, usouCtx = false;
+  const bq = binomio(d);
+  if (fraco && !bq && ctx) { texto = d + ' ' + ctx; toks = [...new Set([...v3Tok(ctx), ...toks])]; usouCtx = true; }
+  return { d, u, ctx, texto, toks, set: new Set(toks), w: v3Pesos(toks), fraco: fraco && !bq && (!usouCtx || v3Fraco(toks)), usouCtx, bq, chave: v3Chave(d), eq: v3Esp(texto), eqp: bq ? v3Tamanho(d, ctx) : null,
+    mod: v3Modulo(d), nesp: bq ? v3Especies(d) : 0, id: v3Ident(toks).filter(w => V3.idf(w) >= 1.5).slice(0, 3) };
+}
+// planta sem tamanho na linha: aproveita o do título do capítulo («Arbustos em contentor de 5L»)
+function v3Tamanho(d, ctx){
+  const e = v3Esp(d, true); if (e.pap.size || e.vaso.size || e.alt || !ctx) return e;
+  const c = v3Esp(ctx, true); return (c.pap.size || c.vaso.size || c.alt) && !/max|min/.test(norm(ctx)) ? c : e;
+}
+function v3Candidatos(q, nV, nF){
+  const s = new Map(); let tot = 0;
+  for (const [w, p] of q.w) tot += p;
+  for (const [w, p] of q.w) { const l = V3.post.get(w); if (!l) continue; for (const j of l) s.set(j, (s.get(j) || 0) + p); }
+  const v = [], f = [];
+  for (const [j, x] of s) { if (!ACTIVE_SHEETS.has(precos[j].f)) continue; let c = 0; const t = V3.tok[j]; const y = x / tot * 0.7 + 0.3 * x / (x + v3Resto(j, q)); (eVenda(j) ? v : f).push([y, j]); }
+  const topo = (l, n) => { if (l.length > n) { l.sort((a, b) => b[0] - a[0]); l.length = n; } return l.map(x => x[1]); };
+  const out = new Set([...topo(v, nV), ...topo(f, nF)]);
+  if (q.bq && PLANTAS_IDX.has(q.bq.g)) for (const j of PLANTAS_IDX.get(q.bq.g)) if (ACTIVE_SHEETS.has(precos[j].f) && mesmaEspecie(q.bq, precos[j]._b)) out.add(j);
+  return [...out];
+}
+function v3PesoC(j){ return V3.w[j] || (V3.w[j] = v3Pesos(V3.tok[j])); }
+function v3Resto(j, q){ let r = 0; for (const [w, p] of v3PesoC(j)) if (!q.set.has(w)) r += p; return r; }
+const v3Num = e => { const s = new Set(e.nums); for (const k of ['pol', 'mm', 'bar', 'vaso']) for (const x of e[k]) s.add(x); return s; };
+
+// → { planta, x:[características], av:[avisos], duro }
+function v3Carac(q, j){
+  const a = precos[j], b = a._b || null, c = new Set(V3.tok[j]), wc = v3PesoC(j), av = [];
+  let sq = 0, tq = 0, sc = 0, tc = 0;
+  for (const [w, p] of q.w) { tq += p; if (c.has(w)) sq += p; }
+  for (const [w, p] of wc) { tc += p; if (q.set.has(w)) sc += p; }
+  const covQ = tq ? sq / tq : 0, covC = tc ? sc / tc : 0;
+  const ux = normUnid(q.u), uy = normUnid(a.u), uD = ux && uy && ux !== uy, uN = !ux || !uy;
+  if (uD) av.push('unidade ≠ ' + (q.u || ''));
+  const exato = V3.chave[j] === q.chave && q.chave.length > 5 ? 1 : 0, venda = eVenda(j) ? 1 : 0;
+  if (q.bq && b && mesmaEspecie(q.bq, b)) {
+    const e = q.eqp, f = v3Esp(String(a.d).replace(/^.*›/, ' '), true), x = {};
+    const cmp = (A, B) => A && B ? 1 : A ? 2 : B ? 3 : 0;               // ambos, só linha, só tabela, nenhum
+    const pap = cmp(e.pap.size, f.pap.size), vaso = cmp(e.vaso.size, f.vaso.size), alt = cmp(e.alt, f.alt);
+    const papI = pap === 1 && intersecta(e.pap, f.pap), vasoI = vaso === 1 && intersecta(e.vaso, f.vaso);
+    let altD = 0, altI = 0; if (alt === 1) { const m1 = (e.alt[0] + e.alt[1]) / 2, m2 = (f.alt[0] + f.alt[1]) / 2; altD = Math.min(1.5, Math.abs(Math.log(m1 / m2))); altI = altD < 0.12 ? 1 : 0; }
+    const vq = variedade(q.bq), vc = variedade(b), vI = vq.some(z => vc.some(y => y === z || y.startsWith(z) || z.startsWith(y)));
+    const tamQ = e.pap.size || e.vaso.size || e.alt, tamC = f.pap.size || f.vaso.size || f.alt;
+    if (pap === 1 && !papI) av.push('PAP ≠ ' + [...f.pap].join('/')); if (vaso === 1 && !vasoI) av.push('vaso ≠ ' + [...f.vaso].join('/')); if (alt === 1 && altD > 0.25) av.push('altura ≠');
+    if (!tamQ && !tamC) av.push('sem tamanho — o preço depende dele'); else if (!tamQ) av.push('tamanho só na tabela'); else if (!tamC) av.push('sem tamanho na tabela');
+    if ((vq.length || vc.length) && !vI) av.push('variedade ≠' + (vc.length ? ' (' + vc.join(' ') + ')' : ''));
+    const modX = q.mod !== v3Modulo(a.d) || (q.nesp > 1) !== (v3Especies(a.d) > 1); if (modX) av.push('módulo/mistura ≠ planta isolada');
+    const fq = formaPlanta(q.bq.s), fc = formaPlanta(b.s);
+    let lv = 0; if (vaso === 1 && !vasoI) { const n = s => parseFloat([...s][0]) || 0; const A = n(e.vaso), B = n(f.vaso); lv = A && B ? Math.min(2, Math.abs(Math.log(A / B))) : 1; }
+    return { planta: true, av, duro: uD || modX || (pap === 1 && !papI) || lv > 0.35, covQ, x: [1, exato, venda, uD ? 1 : 0, uN ? 1 : 0, papI ? 1 : 0, pap === 1 && !papI ? 1 : 0, pap === 2 ? 1 : 0, pap === 3 ? 1 : 0, vasoI ? 1 : 0, lv, vaso === 2 ? 1 : 0, vaso === 3 ? 1 : 0, altI, altD, alt === 2 ? 1 : 0, alt === 3 ? 1 : 0, !tamQ && !tamC ? 1 : 0, !tamQ && tamC ? 1 : 0, tamQ && !tamC ? 1 : 0, vI ? 1 : 0, (vq.length && vc.length && !vI) ? 1 : 0, (!!vq.length !== !!vc.length) ? 1 : 0, modX ? 1 : 0, fq && fc && fq !== fc ? 1 : 0, covQ, covC] };
+  }
+  const outra = q.bq && b, sop = (q.bq && !b) || (!q.bq && b);
+  if (outra) av.push('outra espécie');
+  const f = v3Esp(String(a.d).replace(/^.*›/, ' ')), e = q.eq;
+  let conf = 0, ig = 0, fal = 0;
+  for (const [k, nome] of [['pol', 'polegadas'], ['mm', 'Ø'], ['bar', 'pressão'], ['pap', 'PAP'], ['vaso', 'vaso']]) {
+    if (e[k].size && f[k].size) { if (intersecta(e[k], f[k])) ig++; else { conf++; av.push(nome + ' ≠'); } }
+    else if (e[k].size && (k === 'pol' || k === 'mm') && !f.pol.size && !f.mm.size) fal++;
+  }
+  const nq = v3Num(e), nc = v3Num(f), jac = nq.size && nc.size ? jaccard(nq, nc) : -1;
+  if (jac >= 0 && jac < 0.34 && !conf) av.push('medidas ≠');
+  const cid = v3Ident(V3.tok[j]).filter(w => V3.idf(w) >= 1.5).slice(0, 3);
+  const hq = q.id.length ? q.id.filter(w => c.has(w)).length / q.id.length : 0, hc = cid.length ? cid.filter(w => q.set.has(w)).length / cid.length : 0;
+  if (Math.min(hq, hc) < 0.5) av.push('outro artigo?');
+  const fracoC = v3Fraco(V3.tok[j]) && !b;
+  if (fracoC) av.push('descrição incompleta na tabela'); if (q.fraco) av.push('descrição incompleta na linha');
+  return { planta: false, av, duro: uD || outra || sop || conf > 0, covQ, x: [1, exato, venda, uD ? 1 : 0, uN ? 1 : 0, covQ, covC, Math.min(covQ, covC), covQ * covC, hq, hc, q.id[0] && q.id[0] === cid[0] ? 1 : 0, conf ? 1 : 0, Math.min(ig, 2), fal ? 1 : 0, jac < 0 ? 1 : 0, jac < 0 ? 0 : jac, nq.size && !nc.size ? 1 : 0, !nq.size && nc.size ? 1 : 0, q.fraco ? 1 : 0, fracoC ? 1 : 0, q.usouCtx ? 1 : 0, outra ? 1 : 0, sop ? 1 : 0, Math.abs(Math.log((V3.tok[j].length + 1) / (q.toks.length + 1)))] };
+}
+// pesos calibrados a 22/12/2026 com 2656 linhas de orçamentos enviados (certo = preço a menos de 25% do que foi enviado)
+const V3_PG = [-3.308, 0.283, 0.917, -1.02, -0.176, 1.372, -0.265, 2.975, -1.973, 0.607, 0.502, 0.104, -0.037, 0.455, -0.182, 0.178, 0.375, -0.392, -0.358, 0.261, -0.219, 0.226, -0.43, -0.599, -0.201];
+const V3_PP = [-1.285, 0.579, 0.831, -0.953, 0.136, 1.059, -0.482, -1.043, -0.513, 0.289, -0.773, -0.541, -0.426, 0.271, -0.929, -0.326, -0.291, -0.973, -0.295, -0.289, 0.027, -0.008, -0.003, -0.134, 0.027, -0.093, 0.788];
+const V3_PF = [-1.335, 0.856, -1.033, 0.551, 1.393, 1.462, -0.04, -0.22, -0.338, -0.2, 0.381];
+const v3Sig = z => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
+const v3Dist = (a, b) => Math.max(a / b, b / a);
+function v3Avaliar(d, u, ctx, nV, nF){
+  const q = v3Consulta(d, u, ctx);
+  const l = v3Candidatos(q, nV || 30, nF || 10).map(j => {
+    const c = v3Carac(q, j), b = c.planta ? V3_PP : V3_PG; let z = 0;
+    for (let i = 0; i < b.length; i++) z += b[i] * c.x[i];
+    return { j, score: v3Sig(z), avisos: c.av, duro: c.duro || eManutencao(precos[j].d), planta: c.planta, exato: !!c.x[1] };
+  });
+  l.sort((a, b) => b.score - a.score || a.j - b.j);
+  return { q, l };
+}
+// → { score, j, avisos, outros:[{j,score}] } — score = probabilidade de o preço estar a menos de 25% do que cobrariam
+function v3Decidir(d, u, ctx){
+  if (eManutencao(d)) return null;
+  const { q, l } = v3Avaliar(d, u, ctx), s = l.filter(r => !r.duro).slice(0, 12);
+  if (!s.length) return null;
+  const pr = x => precos[x.j].p;
+  let best = null;                                             // o preço que mais candidatos bons confirmam
+  for (const x of s) {
+    let g = 0; for (const y of s) if (v3Dist(pr(x), pr(y)) <= 1.12) g += y.score * y.score;
+    const v = x.score + 0.25 * Math.min(1, Math.sqrt(g) - x.score);
+    if (!best || v > best.v) best = { x, v };
+  }
+  const x = best.x, al = s.find(y => v3Dist(pr(x), pr(y)) > 1.25), bons = s.filter(y => y.score >= 0.5 * x.score);
+  const ac = bons.filter(y => v3Dist(pr(x), pr(y)) <= 1.25).length, pa = al ? al.score : 0, pl = x.planta ? 1 : 0;
+  const f = [1, Math.log(x.score / (1 - x.score + 1e-6) + 1e-6), pa, x.score - pa, ac / bons.length, Math.min(4, ac) / 4, pl, eVenda(x.j) ? 1 : 0, q.fraco ? 1 : 0, pl * pa, x.exato ? 1 : 0];
+  let z = 0; for (let i = 0; i < f.length; i++) z += f[i] * V3_PF[i];
+  const outros = []; for (const y of s) if (y !== x && outros.length < 3 && y.score >= 0.4 * x.score && v3Dist(pr(x), pr(y)) > 1.05 && !outros.some(o => v3Dist(pr(o), pr(y)) <= 1.05)) outros.push(y);
+  return { score: v3Sig(z), j: x.j, avisos: x.avisos, outros };
+}
+// títulos acima da linha: «Diâmetro de 32 mm» só faz sentido com «Hidrantes, incluindo ligação…»
+function contextoLinha(linhas, i){
+  for (let k = i - 1; k >= 0; k--) if (linhas[k].tipo !== 'artigo' && (linhas[k].descricao || '').trim()) return linhas[k].descricao;
+  return '';
+}
+// mesma interface de antes, para o painel, o ⚡ e o assistente
+function candidatosMatch(descricao, unidade, topN, ctx){ return v3Avaliar(descricao, unidade, ctx, 40, 40).l.slice(0, topN); }
+function melhorMatchAuto(descricao, unidade, ctx){ return v3Decidir(descricao, unidade, ctx); }
+
 function pmRecalcular(){
   clearTimeout(pmTimer);
   pmTimer = setTimeout(() => {
     if (!precos.length) { $('pmLista').innerHTML = '<div style="padding:16px;color:var(--cinza)">A tabela de preços ainda não carregou — vê o estado no topo.</div>'; return; }
     const unLinha = (atual && atual.linhas[pmIdx] || {}).unidade || '';
     // a % é a mesma que o ⚡ automático usa: redação + medidas (polegadas, Ø, PAP, vaso, altura) + espécie
-    const res = candidatosMatch($('pmPesquisa').value, unLinha, 40);
+    const res = candidatosMatch($('pmPesquisa').value, unLinha, 40, atual ? contextoLinha(atual.linhas, pmIdx) : '');
     $('pmLista').innerHTML = res.length ? res.map(r => {
       const a = precos[r.j];
       const pct = Math.round(r.score * 100);
-      const cls = r.duro ? 'baixo' : (pct >= 80 ? 'alto' : (pct >= 50 ? 'medio' : 'baixo'));
+      const cls = r.duro ? 'baixo' : (pct >= 60 ? 'alto' : (pct >= 35 ? 'medio' : 'baixo'));
       const unDif = r.avisos.length ? ' · <b style="color:' + (r.duro ? '#a33' : '#854F0B') + '">⚠ ' + esc(r.avisos.join(' · ')) + '</b>' : '';
       return '<div class="pm-item" onclick="aplicarMatch(' + r.j + ')">' +
         '<span class="pm-badge ' + cls + '">' + pct + '%</span>' +
@@ -4086,16 +4253,16 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('painel
    a confiança é ≥90% e marca a linha com ⚡ para o orçamentista validar.
    O resto (com match <90% ou sem match) vai ao assistente manual.
    ============================================================ */
-const LIMIAR_AUTO = 0.90;
+const LIMIAR_AUTO = 0.60;   // a nota é a probabilidade de o preço estar certo (±25%); ≥60% acerta 77% das vezes, em média
 function autoPreencher(){
   if (!atual) return;
   if (!precos.length) { toast('A tabela de preços ainda não carregou — vê o estado no topo.', 'erro'); return; }
   prepararIndice();
   let nAuto = 0, nRever = 0, nSem = 0, nManut = 0;
-  atual.linhas.forEach(l => {
+  atual.linhas.forEach((l, i) => {
     if (l.tipo !== 'artigo' || (l.preco_unitario > 0) || !(l.descricao || '').trim()) return;
     if (eManutencao(l.descricao)) { nManut++; return; }    // manutenção: caso a caso, nunca automático
-    const m = melhorMatchAuto(l.descricao, l.unidade);   // % tolerante + guardas de unidade e identidade
+    const m = melhorMatchAuto(l.descricao, l.unidade, contextoLinha(atual.linhas, i));
     if (!m) { if (searchPrecos(l.descricao, 1).length) nRever++; else nSem++; return; }
     const { score, j } = m;
     if (score >= LIMIAR_AUTO) {
@@ -4112,11 +4279,11 @@ function autoPreencher(){
   renderLinhas();
   const restam = nRever + nSem;
   if (!nAuto && !restam && !nManut) { toast('Todos os artigos já têm preço — nada a fazer.'); return; }
-  toast('⚡ ' + nAuto + ' preenchido' + (nAuto !== 1 ? 's' : '') + ' automaticamente (≥90%)' +
+  toast('⚡ ' + nAuto + ' preenchido' + (nAuto !== 1 ? 's' : '') + ' automaticamente (≥60% de confiança)' +
     (restam ? ' · ' + restam + ' por rever' : '') +
     (nManut ? ' · ' + nManut + ' de manutenção ' + (nManut !== 1 ? 'ficaram' : 'ficou') + ' para análise caso a caso' : '') + (nAuto ? '. Valida as linhas ⚡.' : '.'));
-  if (nRever > 0 && confirm(nAuto + ' artigo(s) preenchido(s) automaticamente (≥90%).\n\n' +
-      nRever + ' artigo(s) têm correspondência mas abaixo de 90% e precisam de ti.\n\nAbrir o assistente manual para os rever agora?'))
+  if (nRever > 0 && confirm(nAuto + ' artigo(s) preenchido(s) automaticamente (≥60% de confiança).\n\n' +
+      nRever + ' artigo(s) têm correspondência mas abaixo de 60% e precisam de ti.\n\nAbrir o assistente manual para os rever agora?'))
     matchAutomatico();
 }
 
@@ -4138,7 +4305,7 @@ function matchAutomatico(){
   if (!fila.length) { toast(nManut ? 'Só faltam artigos de manutenção (' + nManut + ') — são analisados caso a caso, sem match.' : 'Todos os artigos já têm preço — nada a fazer.'); return; }
   if (nManut) toast(nManut + ' artigo(s) de manutenção ficam fora do assistente — análise caso a caso.');
   fecharMatching();
-  AM = { fila, total: fila.length, pos: 0, aplicados: 0, saltados: 0, sem: 0, actual: null, limiar: 0.60 };
+  AM = { fila, total: fila.length, pos: 0, aplicados: 0, saltados: 0, sem: 0, actual: null, limiar: 0.20 };
   amAcoesNormais();
   $('amOverlay').classList.add('aberto');
   document.addEventListener('keydown', amTeclas);
@@ -4169,14 +4336,14 @@ function amProximo(){
   if (st.pos >= st.fila.length) { amResumo(false); return; }
   const i = st.fila[st.pos];
   const l = atual.linhas[i];
-  const g = melhorMatchAuto(l.descricao || '', l.unidade);   // protegido (unidade + identidade)
-  const alt1 = g ? null : candidatosMatch(l.descricao || '', l.unidade, 10).find(r => !eManutencao(precos[r.j].d));
+  const g = melhorMatchAuto(l.descricao || '', l.unidade, contextoLinha(atual.linhas, i));
+  const alt1 = g ? null : candidatosMatch(l.descricao || '', l.unidade, 10, contextoLinha(atual.linhas, i)).find(r => !eManutencao(precos[r.j].d));
   const top = g ? [g.score, g.j] : (alt1 ? [alt1.score, alt1.j] : null);
   if (!top || top[0] < st.limiar) { st.sem++; st.pos++; setTimeout(amProximo, 0); return; }
   st.actual = { i, j: top[1] };
   const a = precos[top[1]];
   const pct = Math.round(top[0] * 100);
-  const aviso = g ? '' : (!unidCompat(l.unidade, a.u)
+  const aviso = g ? (g.avisos.length ? '⚠ ' + esc(g.avisos.join(' · ')) : '') : (!unidCompat(l.unidade, a.u)
     ? '⚠ Unidade diferente (' + esc(l.unidade || '—') + ' vs ' + esc(a.u || '—') + ') — confirma antes de aplicar'
     : '⚠ ' + (alt1 && alt1.avisos.length ? esc(alt1.avisos.join(' · ')) : 'Pode não ser o mesmo artigo (material/tipo diferente)') + ' — confirma antes de aplicar');
   $('amCorpo').innerHTML =
@@ -4188,10 +4355,11 @@ function amProximo(){
     '<div class="am-sec">Melhor correspondência na tabela</div>' +
     '<div class="am-cartao match">' +
       '<div class="am-linha-match"><div class="am-desc">' + esc(a.d) + '</div>' +
-      '<span class="am-pct ' + (g && pct >= 80 ? 'alto' : 'medio') + '">' + pct + '%</span></div>' +
+      '<span class="am-pct ' + (g && pct >= 60 ? 'alto' : 'medio') + '">' + pct + '%</span></div>' +
       '<div class="am-meta"><span>' + esc(a.u || '—') + (a.c ? ' · ' + esc(a.c) : '') + '</span><span><b>' + fmtEur(a.p) + '</b></span></div>' +
       (aviso ? '<div style="margin-top:6px;font-size:12px;color:#a33;font-weight:600">' + aviso + '</div>' : '') +
     '</div>' +
+    (g && g.outros.length ? '<div class="am-sec">Outros preços na tabela (clica para aplicar)</div>' + g.outros.map(o => '<div class="am-cartao" style="cursor:pointer;padding:8px 12px;margin-top:4px" onclick="AM.actual.j=' + o.j + ';amAplicar()"><div class="am-linha-match"><div class="am-desc" style="font-size:12px">' + esc(String(precos[o.j].d).slice(0, 160)) + '</div><b style="white-space:nowrap">' + fmtEur(precos[o.j].p) + '</b></div></div>').join('') : '') +
     '<div class="am-teclas">Atalhos: <b>Y/Enter</b> aplicar · <b>N</b> saltar · <b>Esc</b> parar</div>';
 }
 
@@ -4228,7 +4396,7 @@ function amResumo(parado){
       '<div class="nums">' +
         '<div><b style="color:#2e6b2a">' + st.aplicados + '</b>Aplicados</div>' +
         '<div><b>' + st.saltados + '</b>Saltados</div>' +
-        '<div><b style="color:var(--cinza)">' + st.sem + '</b>Sem match ≥70%</div>' +
+        '<div><b style="color:var(--cinza)">' + st.sem + '</b>Sem sugestão</div>' +
       '</div>' +
       '<div style="font-size:12px;color:var(--cinza);margin-top:12px">Os saltados e sem match continuam sem preço — clica no nº da linha para os resolver a partir da tabela.</div>' +
     '</div>';
@@ -5254,7 +5422,7 @@ async function importarPdf(file){
     }
     marcarSujo();
     renderLinhas();
-    toast('✓ ' + nArt + ' artigo(s) importados do PDF — atribui os preços (⚡ Auto ≥90% ou Match manual).');
+    toast('✓ ' + nArt + ' artigo(s) importados do PDF — atribui os preços (⚡ Auto ou Match manual).');
   } catch (e) { toast('Erro ao ler o PDF: ' + (e.message || e), 'erro'); }
 }
 
